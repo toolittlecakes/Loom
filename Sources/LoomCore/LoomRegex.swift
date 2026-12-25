@@ -289,7 +289,15 @@ package enum LoomRegex {
         let min: Int
         let max: Int?
         let canAcceptNonAscii: Bool
-        let disjointWithNext: Bool
+
+        init(_ predicate: Predicate, min: Int, max: Int?) {
+            self.predicate = predicate
+            self.min = min
+            self.max = max
+            mask = predicate.asciiMask()
+            canAcceptNonAscii = predicate.canAcceptNonAscii
+            if case let .scalar(value) = predicate, value < 128 { literalByte = UInt8(value) } else { literalByte = nil }
+        }
 
         @inline(__always)
         func acceptsByte(_ b: UInt8) -> Bool {
@@ -313,9 +321,8 @@ package enum LoomRegex {
         let anchorAtom: Int
         let anchorByte: UInt8?
         let allAsciiOnly: Bool
-        let hasOverlap: Bool
 
-        init(atoms: [Atom], groups: [AtomGroup], anchoredStart: Bool, anchoredEnd: Bool, literalPrefix: [UInt8], anchorAtom: Int, anchorByte: UInt8?, allAsciiOnly: Bool, hasOverlap: Bool) {
+        init(atoms: [Atom], groups: [AtomGroup], anchoredStart: Bool, anchoredEnd: Bool, literalPrefix: [UInt8], anchorAtom: Int, anchorByte: UInt8?, allAsciiOnly: Bool) {
             self.atoms = atoms
             self.groups = groups
             self.anchoredStart = anchoredStart
@@ -324,7 +331,6 @@ package enum LoomRegex {
             self.anchorAtom = anchorAtom
             self.anchorByte = anchorByte
             self.allAsciiOnly = allAsciiOnly
-            self.hasOverlap = hasOverlap
         }
 
         func groupRange(for group: Int) -> (Int, Int)? {
@@ -341,7 +347,7 @@ package enum LoomRegex {
 
         func matches(_ input: String) -> Bool? {
             let utf8 = input.utf8
-            if anchoredStart && allAsciiOnly && !hasOverlap {
+            if anchoredStart && allAsciiOnly {
                 let endIdx = utf8.endIndex
                 var pos = utf8.startIndex
                 for a in atoms {
@@ -365,7 +371,7 @@ package enum LoomRegex {
                 return !anchoredEnd || pos == endIdx
             }
             if anchoredStart {
-                let scalars = allAsciiOnly ? nil : input.unicodeScalars
+                let scalars = input.unicodeScalars
                 var dummyS = utf8.startIndex
                 var dummyE = utf8.startIndex
                 var budget = max(workLimit, utf8.count * 8)
@@ -481,7 +487,7 @@ package enum LoomRegex {
             }
 
             let a0 = atoms[0]
-            let canSkipRun = a0.min >= 1 && a0.max == nil && a0.disjointWithNext
+            let canSkipRun = a0.min >= 1 && a0.max == nil
             var scan = origin
             while scan < endIdx {
                 if budget <= 0 { return .fallback }
@@ -1183,18 +1189,9 @@ package enum LoomRegex {
         }
     }
 
-    private struct RawAtom {
-        let predicate: Predicate
-        let mask: AsciiMask
-        let literalByte: UInt8?
-        let min: Int
-        let max: Int?
-        let canAcceptNonAscii: Bool
-    }
-
     private static func flattenAtomSeq(
         _ node: PatternNode,
-        atoms: inout [RawAtom],
+        atoms: inout [Atom],
         groups: inout [AtomGroup],
         anchoredStart: inout Bool,
         anchoredEnd: inout Bool,
@@ -1214,27 +1211,16 @@ package enum LoomRegex {
             }
             return false
         case let .character(pred):
-            let mask = pred.asciiMask()
-            let lit: UInt8?
-            if case let .scalar(v) = pred, v < 128 { lit = UInt8(v) } else { lit = nil }
-            atoms.append(RawAtom(predicate: pred, mask: mask, literalByte: lit, min: 1, max: 1, canAcceptNonAscii: pred.canAcceptNonAscii))
+            atoms.append(Atom(pred, min: 1, max: 1))
             return true
         case let .repeatNode(body, rep):
             guard case let .character(pred) = body else { return false }
-            let mask = pred.asciiMask()
-            let lit: UInt8?
-            if case let .scalar(v) = pred, v < 128 { lit = UInt8(v) } else { lit = nil }
-            let minC = rep == .oneOrMore ? 1 : 0
-            let maxC: Int? = rep == .optional ? 1 : nil
-            atoms.append(RawAtom(predicate: pred, mask: mask, literalByte: lit, min: minC, max: maxC, canAcceptNonAscii: pred.canAcceptNonAscii))
+            atoms.append(Atom(pred, min: rep == .oneOrMore ? 1 : 0, max: rep == .optional ? 1 : nil))
             return true
         case let .counted(body, minimum, maximum):
             guard case let .character(pred) = body else { return false }
             if maximum == 0 { return false }
-            let mask = pred.asciiMask()
-            let lit: UInt8?
-            if case let .scalar(v) = pred, v < 128 { lit = UInt8(v) } else { lit = nil }
-            atoms.append(RawAtom(predicate: pred, mask: mask, literalByte: lit, min: minimum, max: maximum, canAcceptNonAscii: pred.canAcceptNonAscii))
+            atoms.append(Atom(pred, min: minimum, max: maximum))
             return true
         case let .sequence(nodes):
             if nodes.isEmpty { return false }
@@ -1278,34 +1264,30 @@ package enum LoomRegex {
     }
 
     private static func buildAtomSeqPlan(_ tree: PatternNode, captures: Bool) -> AtomSeqPlan? {
-        var raw: [RawAtom] = []
+        var atoms: [Atom] = []
         var groups: [AtomGroup] = []
         var anchoredStart = false
         var anchoredEnd = false
         guard flattenAtomSeq(
             tree,
-            atoms: &raw,
+            atoms: &atoms,
             groups: &groups,
             anchoredStart: &anchoredStart,
             anchoredEnd: &anchoredEnd,
             captures: captures,
             isLeading: true,
             isTrailing: true
-        ), !raw.isEmpty else { return nil }
-        guard raw.contains(where: { $0.min >= 1 }) else { return nil }
+        ), atoms.contains(where: { $0.min >= 1 }) else { return nil }
 
-        var atoms: [Atom] = []
-        atoms.reserveCapacity(raw.count)
         var allAsciiOnly = true
-        for i in 0..<raw.count {
-            let cur = raw[i]
+        for i in atoms.indices {
+            let cur = atoms[i]
             if cur.canAcceptNonAscii { allAsciiOnly = false }
-            var disjoint = true
-            if i + 1 < raw.count && (cur.min != 1 || cur.max != 1) {
+            if i + 1 < atoms.count && (cur.min != 1 || cur.max != 1) {
                 var followMask = AsciiMask.empty
                 var followNonAscii = false
-                for j in (i + 1)..<raw.count {
-                    let nxt = raw[j]
+                for j in (i + 1)..<atoms.count {
+                    let nxt = atoms[j]
                     followMask = followMask.union(nxt.mask)
                     if nxt.canAcceptNonAscii { followNonAscii = true }
                     if nxt.min >= 1 { break }
@@ -1313,17 +1295,7 @@ package enum LoomRegex {
                 if cur.mask.intersects(followMask) || (cur.canAcceptNonAscii && followNonAscii) {
                     return nil
                 }
-                disjoint = true
             }
-            atoms.append(Atom(
-                predicate: cur.predicate,
-                mask: cur.mask,
-                literalByte: cur.literalByte,
-                min: cur.min,
-                max: cur.max,
-                canAcceptNonAscii: cur.canAcceptNonAscii,
-                disjointWithNext: disjoint
-            ))
         }
 
         var prefix: [UInt8] = []
@@ -1348,7 +1320,7 @@ package enum LoomRegex {
         return AtomSeqPlan(
             atoms: atoms, groups: groups, anchoredStart: anchoredStart, anchoredEnd: anchoredEnd,
             literalPrefix: prefix, anchorAtom: anchorAtom, anchorByte: anchorByte,
-            allAsciiOnly: allAsciiOnly, hasOverlap: false
+            allAsciiOnly: allAsciiOnly
         )
     }
 
