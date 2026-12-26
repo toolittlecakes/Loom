@@ -1,0 +1,1 @@
+typealias Quad = InstanceQuad
