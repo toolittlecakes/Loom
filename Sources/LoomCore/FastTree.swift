@@ -198,7 +198,7 @@ final class FastTree {
             case let .call(fn, first, count):
                 guard count == scalarArguments(fn) else { return false }
                 let args = kids[Int(first)..<Int(first + count)]
-                guard args.allSatisfy(emit) else { return false }
+                for a in args { guard emit(a) else { return false } }
                 (o.op, o.builtin, o.a) = (.call, fn, UInt8(args.first!))
                 o.b = count > 1 ? UInt8(args[args.startIndex + 1]) : o.a
                 o.target = count > 2 ? UInt16(args[args.startIndex + 2]) : UInt16(o.a)
@@ -332,14 +332,27 @@ final class FastTree {
         switch n[Int(i)] {
         case let .operand(o):
             switch o {
-            case .slotField, .localField: steps += 2
-            default: steps += 1
+            case let .constant(v):
+                guard step(&steps) else { return nil }
+                return v
+            case let .slot(s):
+                guard step(&steps) else { return nil }
+                return s >= 0 && s < slots.count ? slots[s] : .null
+            case let .local(l):
+                guard step(&steps) else { return nil }
+                return locals.at(l) ?? .null
+            case let .localField(l, f):
+                guard step(&steps, 2) else { return nil }
+                guard let base = locals.at(l) else { return .null }
+                return field(base, f, &steps)
+            case let .slotField(x, f):
+                guard step(&steps, 2) else { return nil }
+                guard x >= 0 && x < slots.count else { return .null }
+                return field(slots[x], f, &steps)
             }
-            return steps <= VM.stepLimit ? o.value(slots, locals, &steps) : nil
         case let .field(b, f):
             guard let base = eval(n, k, b, slots, locals, env, &steps), step(&steps) else { return nil }
-            if case let .record(r) = base { return f.read(r) }
-            return VM.chargedField(base, f, &steps)
+            return field(base, f, &steps)
         case let .unary(op, a):
             guard let v = eval(n, k, a, slots, locals, env, &steps), step(&steps) else { return nil }
             switch op {
@@ -384,6 +397,13 @@ final class FastTree {
         case let .host(index, first, count):
             return host(n, k, index, first, count, slots, locals, env, &steps)
         }
+    }
+
+    @inline(__always)
+    private static func field(_ base: Value, _ site: LoomFieldSite, _ steps: inout Int) -> Value {
+        if case .record = base, let v = site.read(value: base) { return v }
+        if case let .string(s) = base { steps += s.utf8.count >> 5 }
+        return VM.field(base, site.name)
     }
 
     @inline(never)
