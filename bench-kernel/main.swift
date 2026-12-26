@@ -13,6 +13,7 @@ on store(dt) { for i in range(count(ents)) { let e = ents[i]; ents[i] = ["x": e.
 on placenested(dt) { deep = map(deep, e => ["x": e.x + dt, "n": [e.x, dt]]) }
 on storenested(dt) { for i in range(count(deep)) { deep[i] = ["x": i + dt, "n": [i, dt]] } }
 on locals(dt) { var a = 0; var b = 1; for e in ents { a += e.x * dt; b = a - b }; out = [a, b] }
+on short(dt) { var a = 0; for i in range(2) { a += i * dt }; out = a }
 VStack { Text("bench") }
 """
 let name = CommandLine.arguments[1], rounds = Int(CommandLine.arguments[2])!
