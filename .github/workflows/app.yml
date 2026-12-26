@@ -45,15 +45,17 @@ jobs:
       - if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $exe = (Get-ChildItem got/patch -Recurse -Filter LoomDesktop.exe | Select-Object -First 1).FullName
-          $app = Start-Process $exe -ArgumentList 'Benchmarks/LoomLayoutBench/Scenes/Scenarios/profile-parallax.loom --mock shots/profile.mock.json --size 420x700' -PassThru
-          Start-Sleep 10
-          if ($app.HasExited) { throw "exited with $($app.ExitCode)" }
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $a = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $i = [System.Drawing.Bitmap]::new($a.Width, $a.Height)
-          [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($a.Location, [System.Drawing.Point]::Empty, $a.Size)
-          $i.Save("$PWD/shots/window-1.png"); Write-Host "WINDOW alive"; Stop-Process $app
+          foreach ($v in 'base', 'patch') {
+            $exe = (Get-ChildItem "got/$v" -Recurse -Filter LoomDesktop.exe | Select-Object -First 1).FullName
+            $app = Start-Process $exe -ArgumentList 'Benchmarks/LoomLayoutBench/Scenes/Scenarios/profile-parallax.loom --mock shots/profile.mock.json --size 420x700' -PassThru
+            Start-Sleep 10
+            if ($app.HasExited) { throw "exited with $($app.ExitCode)" }
+            $a = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $i = [System.Drawing.Bitmap]::new($a.Width, $a.Height)
+            [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($a.Location, [System.Drawing.Point]::Empty, $a.Size)
+            $i.Save("$PWD/shots/window-$v.png"); Write-Host "WINDOW $v alive"; Stop-Process $app; Start-Sleep 2
+          }
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: "app-${{ matrix.os }}", path: shots, if-no-files-found: ignore}
