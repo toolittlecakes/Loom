@@ -305,16 +305,17 @@ final class FastTreeTests: XCTestCase {
     }
 
     func testIntegerFastPathMatchesTheGeneralOperators() throws {
-        let edge = [0, 1, -1, 2, 3, -3, 7, -7, Int.max, Int.min, Int.max - 1, Int.min + 1, (1 << 53) + 1, (1 << 53), -(1 << 53) - 1, 1 << 62]
+        let edge: [Value] = [.null, .bool(false), .bool(true), .double(0), .double(-0.0), .double(0.5), .double(-1.5), .double(.nan), .double(.infinity), .double(-.infinity), .double(9_007_199_254_740_992), .double(9_223_372_036_854_775_808)]
+            + [0, 1, -1, 2, 3, -3, 7, -7, Int.max, Int.min, Int.max - 1, Int.min + 1, (1 << 53) + 1, (1 << 53), -(1 << 53) - 1, 1 << 62].map { Value.int($0) }
         let ops: [BinaryOp] = [.add, .sub, .mul, .div, .mod, .eq, .ne, .lt, .le, .gt, .ge, .and, .or, .coalesce]
         for op in ops {
             let tree = try XCTUnwrap(FastTree.build([.slot(0), .slot(1), .binary(op)]))
             for x in edge {
                 for y in edge {
                     var steps = 0
-                    let expected = VM.mixed(op, .int(x), .int(y))
-                    XCTAssertEqual(tree.eval([.int(x), .int(y)], [], nil, &steps), expected, "\(op) \(x) \(y)")
-                    XCTAssertEqual(VM.binary(op, .int(x), .int(y)), expected, "\(op) \(x) \(y)")
+                    let expected = "\(VM.mixed(op, x, y))"
+                    XCTAssertEqual("\(tree.eval([x, y], [], nil, &steps))", expected, "\(op) \(x) \(y)")
+                    XCTAssertEqual("\(VM.binary(op, x, y))", expected, "\(op) \(x) \(y)")
                 }
             }
         }

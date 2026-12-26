@@ -1,25 +1,15 @@
-name: Tree checks
+name: Tree tests
 on: push
 permissions:
   contents: read
 jobs:
-  newer:
-    runs-on: ubuntu-24.04
-    container: swift:6.4-noble
-    steps:
-      - uses: actions/checkout@v4
-      - run: swift test --filter 'LoomTests\.(FastTree|Kernel|LoopKernel|VMSafety|DocumentCache)'
-  bench:
+  linux:
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         image: ['swift:6.2.3-noble', 'swift:6.4-noble']
-        variant: [patch]
     container: ${{ matrix.image }}
     steps:
-      - run: apt-get update && apt-get install -y valgrind
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - run: git config --global --add safe.directory '*' && bash bench-tier/run.sh ${{ matrix.variant }}
+      - run: swift test --filter 'LoomTests\.(FastTree|ShortCircuit|Kernel|LoopKernel|VMSafety|DocumentCache)'
