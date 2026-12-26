@@ -1,0 +1,59 @@
+name: App check
+on: push
+permissions:
+  contents: read
+  actions: read
+jobs:
+  app:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: "LoomDesktop-${{ matrix.os }}", path: got/patch, run-id: 51969857768, github-token: "${{ github.token }}"}
+      - uses: actions/download-artifact@v4
+        with: {name: "LoomDesktop-${{ matrix.os }}", path: got/base, run-id: 51947405161, github-token: "${{ github.token }}"}
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y imagemagick libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers x11-apps xdotool xvfb
+          for v in base patch; do tar -xzf got/$v/LoomDesktop.tar.gz -C got/$v; done
+      - run: |
+          find got -maxdepth 3 | head -30
+          root() { dirname "$(find got/$1 -type f \( -name LoomDesktop -o -name LoomDesktop.exe \) | head -1)"; }
+          python app-check/run.py "$(root base)" "$(root patch)" shots || python3 app-check/run.py "$(root base)" "$(root patch)" shots
+      - if: runner.os == 'Linux'
+        run: |
+          cat > win.sh <<'S'
+          app=$(find got/patch -type f -name LoomDesktop | head -1)
+          "$app" Benchmarks/LoomLayoutBench/Scenes/Scenarios/profile-parallax.loom --mock shots/profile.mock.json --size 420x700 &
+          p=$!
+          w=$(timeout 60 xdotool search --sync --onlyvisible --pid $p | head -1 || true)
+          sleep 4; import -window root shots/window-1.png
+          eval $(xdotool getmouselocation --shell); xdotool mousemove 640 600
+          for i in 1 2 3; do xdotool click 5; sleep 0.3; done; sleep 1; import -window root shots/window-2.png
+          kill -0 $p && echo "WINDOW alive"; kill $p
+          S
+          xvfb-run -a -s '-screen 0 1280x1024x24' bash win.sh
+          compare -metric AE shots/window-1.png shots/window-2.png null: || true
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe = (Get-ChildItem got/patch -Recurse -Filter LoomDesktop.exe | Select-Object -First 1).FullName
+          $app = Start-Process $exe -ArgumentList 'Benchmarks/LoomLayoutBench/Scenes/Scenarios/profile-parallax.loom --mock shots/profile.mock.json --size 420x700' -PassThru
+          Start-Sleep 10
+          if ($app.HasExited) { throw "exited with $($app.ExitCode)" }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $a = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $i = [System.Drawing.Bitmap]::new($a.Width, $a.Height)
+          [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($a.Location, [System.Drawing.Point]::Empty, $a.Size)
+          $i.Save("$PWD/shots/window-1.png"); Write-Host "WINDOW alive"; Stop-Process $app
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "app-${{ matrix.os }}", path: shots, if-no-files-found: ignore}
