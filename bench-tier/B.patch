@@ -543,7 +543,7 @@ index a0e48ba4c..73628d19e 100644
          case .not:
              if scalarish(a) { return .s(try pure(.snot, try toScalar(a))) }
 diff --git a/Sources/LoomCore/KernelCondition.swift b/Sources/LoomCore/KernelCondition.swift
-index a400fd92a..e323cd28a 100644
+index a400fd92a..399442540 100644
 --- a/Sources/LoomCore/KernelCondition.swift
 +++ b/Sources/LoomCore/KernelCondition.swift
 @@ -15,32 +15,21 @@ struct KCondition {
@@ -566,9 +566,9 @@ index a400fd92a..e323cd28a 100644
 -                if case let .int(y) = key { return orders(0, VM.integerDoubleOrder(y, x)) }
 -            default: break
 +            switch (value, key) {
-+            case let (.int(x), .int(y)): return orders(.int(x), .int(y))
-+            case let (.double(x), .double(y)): return orders(.double(x), .double(y))
-+            case (.int, .double), (.double, .int): return orders(KS(number: value), KS(number: key))
++            case let (.int(x), .int(y)): return numbers(.int(x), .int(y))
++            case let (.double(x), .double(y)): return numbers(.double(x), .double(y))
++            case (.int, .double), (.double, .int): return numbers(KS(number: value), KS(number: key))
 +            default: return nil
              }
 -            return nil
@@ -576,7 +576,7 @@ index a400fd92a..e323cd28a 100644
  
          @inline(__always)
 -        private func orders(_ x: Int, _ y: Int) -> Bool {
-+        private func orders(_ x: KS, _ y: KS) -> Bool {
++        private func numbers(_ x: KS, _ y: KS) -> Bool {
              switch self {
 -            case .less: return x < y
 -            case .atMost: return x <= y
