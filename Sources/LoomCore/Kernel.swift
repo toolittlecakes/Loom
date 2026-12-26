@@ -46,6 +46,11 @@ struct KS {
     }
 
     @inline(__always)
+    init(number v: Value) {
+        self = KS(v) ?? v.asDouble.map(KS.double) ?? .null
+    }
+
+    @inline(__always)
     var value: Value {
         switch tag {
         case KS.tBool: return .bool(bits != 0)
@@ -720,19 +725,10 @@ final class Kernel {
             case .scoal:
                 let a = s[Int(i.a)]
                 s[d] = a.tag == KS.tNull ? s[Int(i.b)] : a
-            case .sneg:
-                let x = s[Int(i.a)]
-                if x.tag == KS.tDouble {
-                    s[d] = .double(-x.d)
-                } else if x.tag == KS.tInt, x.i != .min {
-                    s[d] = .int(0 &- x.i)
-                } else {
-                    s[d] = .double(-(x.asDouble ?? 0))
-                }
+            case .sneg: s[d] = KMath.negated(s[Int(i.a)])
             case .snot: s[d] = .bool(!s[Int(i.a)].isTruthy)
-            case .ssqrt:
-                if let x = s[Int(i.a)].asDouble, x >= 0 { s[d] = .double(x.squareRoot()) } else { s[d] = .null }
-            case .sabs: s[d] = KMath.abs(s[Int(i.a)])
+            case .ssqrt: s[d] = KMath.number(.sqrt, s[Int(i.a)])
+            case .sabs: s[d] = KMath.number(.abs, s[Int(i.a)])
             case .smin:
                 let a = s[Int(i.a)], b = s[Int(i.b)]
                 s[d] = a.tag == KS.tNull || (b.tag != KS.tNull && (KMath.compare(b, a) ?? 0) < 0) ? b : a
@@ -814,7 +810,7 @@ final class Kernel {
                 if case let .list(rows) = source {
                     for row in rows {
                         guard let value = KMath.fieldS(row, &cache[Int(i.c)], f.names, i.e) else { return false }
-                        if KMath.lt(KMath.abs(KMath.sub(value, center)), limit).isTruthy {
+                        if KMath.lt(KMath.number(.abs, KMath.sub(value, center)), limit).isTruthy {
                             matches.append(row)
                         }
                         st &+= 8
@@ -1064,19 +1060,14 @@ final class Kernel {
                 if changed { f.log.touch(i.a) }
                 list[k] = .record(rec)
                 f.slots[p] = .list(list)
-            case .stan: s[d] = s[Int(i.a)].asDouble.map { .double(Foundation.tan($0)) } ?? .null
-            case .ssin: s[d] = s[Int(i.a)].asDouble.map { .double(Foundation.sin($0)) } ?? .null
-            case .scos: s[d] = s[Int(i.a)].asDouble.map { .double(Foundation.cos($0)) } ?? .null
-            case .sfloor, .sceil, .sround:
-                let a = s[Int(i.a)]
-                if a.tag == KS.tInt { s[d] = a }
-                else if let number = a.asDouble {
-                    let rule: FloatingPointRoundingRule = i.op == .sfloor ? .down : i.op == .sceil ? .up : .toNearestOrAwayFromZero
-                    s[d] = KMath.toInt(number.rounded(rule))
-                } else { s[d] = .null }
-            case .satan2:
-                if let y = s[Int(i.a)].asDouble, let x = s[Int(i.b)].asDouble { s[d] = .double(Foundation.atan2(y, x)) } else { s[d] = .null }
-            case .spow: s[d] = KMath.pow(s[Int(i.a)], s[Int(i.b)])
+            case .stan: s[d] = KMath.number(.tan, s[Int(i.a)])
+            case .ssin: s[d] = KMath.number(.sin, s[Int(i.a)])
+            case .scos: s[d] = KMath.number(.cos, s[Int(i.a)])
+            case .sfloor: s[d] = KMath.number(.floor, s[Int(i.a)])
+            case .sceil: s[d] = KMath.number(.ceil, s[Int(i.a)])
+            case .sround: s[d] = KMath.number(.round, s[Int(i.a)])
+            case .satan2: s[d] = KMath.number(.atan2, s[Int(i.a)], s[Int(i.b)])
+            case .spow: s[d] = KMath.number(.pow, s[Int(i.a)], s[Int(i.b)])
             case .unbox:
                 guard let x = KS(v[Int(i.a)]) else { return false }
                 s[d] = x
@@ -1086,8 +1077,7 @@ final class Kernel {
                 v[d] = x
             case .notv: s[d] = .bool(!v[Int(i.a)].isTruthy)
             case .negv:
-                let x = v[Int(i.a)]
-                if case let .int(n) = x, n != .min { v[d] = .int(0 &- n) } else { v[d] = .double(-(x.asDouble ?? 0)) }
+                v[d] = VM.unary(.neg, v[Int(i.a)])
             case .localV:
                 v[d] = f.local(Int(i.a))
             case .localS:
@@ -1538,14 +1528,7 @@ struct KFieldScan {
     private func scanNumbers(_ rows: [Value], _ number: Int, _ key: Value, _ cache: inout UInt64, _ names: [String], _ name: Int32, _ steps: inout Int) -> Value? {
         scanFields(rows, &cache, &steps, missing: false, negated: test == .unequal) { values, index, steps in
             if case let .int(field) = values[index] { return field == number }
-            switch values[index] {
-            case let .double(field): return Int(exactly: field) == number
-            case .null, .bool: return false
-            case let .string(field):
-                steps += field.utf8.count >> 5
-                return false
-            default: return nil
-            }
+            return KFieldScan.equality(values[index], key, &steps)
         } others: { at, cache, steps in
             KFieldScan.equal(rows, at, key, &cache, names, name, &steps)
         }
@@ -1684,15 +1667,8 @@ struct KFieldScan {
 
     @inline(__always)
     static func equality(_ value: Value, _ key: Value, _ steps: inout Int) -> Bool? {
+        if let x = KS(value), let y = KS(key) { return KMath.equal(x, y) }
         switch value {
-        case let .int(x):
-            if case let .int(y) = key { return x == y }
-            if case let .double(y) = key { return Int(exactly: y) == x }
-            if case .null = key { return false }
-        case let .double(x):
-            if case let .double(y) = key { return x == y }
-            if case let .int(y) = key { return Int(exactly: x) == y }
-            if case .null = key { return false }
         case let .string(x):
             if case let .string(y) = key {
                 steps += (x.utf8.count >> 5) + (y.utf8.count >> 5)
@@ -1702,9 +1678,7 @@ struct KFieldScan {
                 steps += x.utf8.count >> 5
                 return false
             }
-        case let .bool(x):
-            if case let .bool(y) = key { return x == y }
-            if case .null = key { return false }
+        case .bool, .int, .double: break
         case .null: return equalsNull(key)
         default:
             if KCompiler.isScalar(key) {
@@ -1800,7 +1774,13 @@ enum KMath {
 
     @inline(never)
     static func slow(_ op: BinaryOp, _ a: KS, _ b: KS) -> KS {
-        KS(VM.binary(op, a.value, b.value)) ?? .null
+        guard let x = a.asDouble, let y = b.asDouble else {
+            switch op {
+            case .lt, .le, .gt, .ge: return .bool(false)
+            default: return .null
+            }
+        }
+        return binary(op, .double(x), .double(y))
     }
 
     @inline(__always)
@@ -1838,9 +1818,9 @@ enum KMath {
     }
 
     @inline(__always)
-    static func abs(_ a: KS) -> KS {
-        if a.tag == KS.tInt, a.i != .min { return .int(Swift.abs(a.i)) }
-        return a.asDouble.map { .double(Swift.abs($0)) } ?? .null
+    static func negated(_ a: KS) -> KS {
+        if a.tag == KS.tInt, a.i != .min { return .int(0 &- a.i) }
+        return .double(-(a.asDouble ?? 0))
     }
 
     @inline(__always)
@@ -1873,7 +1853,11 @@ enum KMath {
 
     @inline(__always)
     static func mod(_ a: KS, _ b: KS) -> KS {
-        if KS.pair(a, b) == KS.ii, b.i != 0, !(a.i == .min && b.i == -1) { return .int(a.i % b.i) }
+        if KS.pair(a, b) == KS.ii { return b.i == 0 || (a.i == .min && b.i == -1) ? .null : .int(a.i % b.i) }
+        if mixed(a, b) {
+            let y = real(b)
+            return y != 0 ? .double(real(a).truncatingRemainder(dividingBy: y)) : .null
+        }
         return slow(.mod, a, b)
     }
 
@@ -1921,7 +1905,7 @@ enum KMath {
         if mixed(a, b) {
             return a.tag == KS.tInt ? Int(exactly: b.d) == a.i : Int(exactly: a.d) == b.i
         }
-        return slowEqual(a, b)
+        return a.tag == b.tag && a.bits == b.bits
     }
 
     @inline(__always)
@@ -1944,11 +1928,6 @@ enum KMath {
         }
     }
 
-    @inline(never)
-    static func slowEqual(_ a: KS, _ b: KS) -> Bool {
-        VM.equal(a.value, b.value)
-    }
-
     @inline(__always)
     private static func mixedOrder(_ a: KS, _ b: KS) -> Int {
         a.tag == KS.tInt ? VM.integerDoubleOrder(a.i, b.d) : -VM.integerDoubleOrder(b.i, a.d)
@@ -1963,11 +1942,32 @@ enum KMath {
         return x < y ? -1 : (x > y ? 1 : 0)
     }
 
-    static func pow(_ a: KS, _ b: KS) -> KS {
-        if a.tag == KS.tInt, b.tag == KS.tInt, let power = VM.integerPower(a.i, b.i) { return .int(power) }
-        guard let x = a.asDouble, let y = b.asDouble else { return .null }
-        let r = Foundation.pow(x, y)
-        return r.isFinite ? .double(r) : .null
+    @inline(__always)
+    static func number(_ fn: Builtin, _ a: KS, _ b: KS = .null) -> KS {
+        if a.tag == KS.tInt {
+            switch fn {
+            case .round, .floor, .ceil: return a
+            case .abs where a.i != .min: return .int(Swift.abs(a.i))
+            case .pow: if b.tag == KS.tInt, let power = VM.integerPower(a.i, b.i) { return .int(power) }
+            default: break
+            }
+        }
+        guard let x = a.asDouble else { return .null }
+        switch fn {
+        case .abs: return .double(Swift.abs(x))
+        case .round: return toInt(x.rounded())
+        case .floor: return toInt(x.rounded(.down))
+        case .ceil: return toInt(x.rounded(.up))
+        case .sin: return .double(Foundation.sin(x))
+        case .cos: return .double(Foundation.cos(x))
+        case .tan: return .double(Foundation.tan(x))
+        case .sqrt: return x >= 0 ? .double(x.squareRoot()) : .null
+        case .atan2: return b.asDouble.map { .double(Foundation.atan2(x, $0)) } ?? .null
+        case .pow:
+            guard let r = b.asDouble.map({ Foundation.pow(x, $0) }), r.isFinite else { return .null }
+            return .double(r)
+        default: return .null
+        }
     }
 }
 
