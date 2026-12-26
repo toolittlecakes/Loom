@@ -43,7 +43,8 @@ let expressions = [
 ]
 
 let tier = CommandLine.arguments[1], wanted = Int(CommandLine.arguments[2])!, rounds = Int(CommandLine.arguments[3])!
-let doc = try LoomCompiler.compile("""
+func compiled(_ text: String) throws -> Document {
+return try LoomCompiler.compile("""
 state phase = 0
 state tick = 0
 state n = 1
@@ -53,9 +54,12 @@ state flag = false
 state rec = ["inner": ["value": 1], "num": 0, "flag": false]
 state list = []
 state items = []
-VStack { for it, i in items { Text(\(expressions[wanted])) } }
+VStack { for it, i in items { Text(\(text)) } }
 """)
-guard let index = doc.exprs.indices.first(where: { if case .none = doc.exprs[$0].fast, FastTree.build(doc.exprs[$0].code) != nil { return true }; return false }) else { print("SKIP"); exit(0) }
+}
+let doc = try compiled(expressions[wanted]), plain = Set(try compiled("\"\"").exprs.map { "\($0.code)" })
+let found = doc.exprs.indices.filter { !plain.contains("\(doc.exprs[$0].code)") }
+guard found.count == 1, let index = found.first, case .none = doc.exprs[index].fast, FastTree.build(doc.exprs[index].code) != nil else { print("SKIP", found.count); exit(0) }
 let ex = doc.exprs[index], fused = doc.exprs.map { $0.fusing() }
 let given: [String: Value] = ["phase": .int(2), "tick": .int(11), "n": .double(2.5), "s": .string("abab"), "t": .string("t2"), "flag": .bool(true), "rec": .record(["inner": .record(["value": .int(2)]), "num": .int(6), "flag": .bool(true)]), "list": .list([.int(0), .int(1), .int(2)])]
 let slots = doc.state.map { given[$0.name] ?? $0.initial }
@@ -71,4 +75,4 @@ default:
     guard let kernel else { print("NOKERNEL"); exit(0) }
     for _ in 0..<rounds { var steps = 0; guard let v = kernel.run(slots, buffer, env, fused, &steps) else { print("MISS"); exit(0) }; if v.isTruthy { sink += steps } }
 }
-print("ns", Double(DispatchTime.now().uptimeNanoseconds - from) / Double(max(1, rounds)), "sink", sink, "scalar", tree.usesProgram)
+print("ns", Double(DispatchTime.now().uptimeNanoseconds - from) / Double(max(1, rounds)), "sink", sink, "code", ex.code.count, "scalar", tree.usesProgram)
