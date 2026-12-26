@@ -16,9 +16,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: {name: "LoomDesktop-${{ matrix.os }}", path: got/patch, run-id: 51969857768, github-token: "${{ github.token }}"}
+        with: {name: "LoomDesktop-${{ matrix.os }}", path: got/patch, run-id: 52010012560, github-token: "${{ github.token }}"}
       - uses: actions/download-artifact@v4
-        with: {name: "LoomDesktop-${{ matrix.os }}", path: got/base, run-id: 51947405161, github-token: "${{ github.token }}"}
+        with: {name: "LoomDesktop-${{ matrix.os }}", path: got/base, run-id: 51997257432, github-token: "${{ github.token }}"}
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
