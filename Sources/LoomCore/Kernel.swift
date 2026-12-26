@@ -1767,14 +1767,7 @@ enum KMath {
             let c = cache
             if UInt32(truncatingIfNeeded: c >> 32) == r.shape.id {
                 let i = Int(UInt32(truncatingIfNeeded: c))
-                guard i < r.values.count else { return .null }
-                switch r.values[i] {
-                case let .double(y): return .double(y)
-                case let .int(y): return .int(y)
-                case let .bool(y): return .bool(y)
-                case .null: return .null
-                default: return nil
-                }
+                return i < r.values.count ? KS(r.values[i]) : .null
             }
         }
         return KS(fieldMiss(x, &cache, names, n))

@@ -133,6 +133,9 @@ final class FastTreeTests: XCTestCase {
             for arguments in argumentLists {
                 var steps = 0
                 XCTAssertEqual("\(tree.eval(arguments, [], nil, &steps))", "\(VM.call(fn, arguments, nil))", "\(fn) \(arguments)")
+                var last = VM.stepLimit - steps, over = last + 1
+                XCTAssertEqual("\(tree.eval(arguments, [], nil, &last))", "\(VM.call(fn, arguments, nil))", "\(fn) \(arguments)")
+                XCTAssertEqual(tree.eval(arguments, [], nil, &over), .null, "\(fn) \(arguments)")
             }
         }
     }

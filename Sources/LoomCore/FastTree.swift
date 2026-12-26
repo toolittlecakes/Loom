@@ -331,27 +331,13 @@ final class FastTree {
         switch n[Int(i)] {
         case let .operand(o):
             switch o {
-            case let .constant(v):
-                guard step(&steps) else { return nil }
-                return v
-            case let .slot(s):
-                guard step(&steps) else { return nil }
-                return s >= 0 && s < slots.count ? slots[s] : .null
-            case let .local(l):
-                guard step(&steps) else { return nil }
-                return locals.at(l) ?? .null
-            case let .localField(l, f):
-                guard step(&steps, 2) else { return nil }
-                guard let base = locals.at(l) else { return .null }
-                return field(base, f, &steps)
-            case let .slotField(x, f):
-                guard step(&steps, 2) else { return nil }
-                guard x >= 0 && x < slots.count else { return .null }
-                return field(slots[x], f, &steps)
+            case .slotField, .localField: steps += 2
+            default: steps += 1
             }
+            return steps <= VM.stepLimit ? o.value(slots, locals, &steps) : nil
         case let .field(b, f):
             guard let base = eval(n, k, b, slots, locals, env, &steps), step(&steps) else { return nil }
-            return field(base, f, &steps)
+            return f.read(value: base) ?? VM.chargedField(base, f, &steps)
         case let .unary(op, a):
             guard let v = eval(n, k, a, slots, locals, env, &steps), step(&steps) else { return nil }
             switch op {
@@ -396,13 +382,6 @@ final class FastTree {
         case let .host(index, first, count):
             return host(n, k, index, first, count, slots, locals, env, &steps)
         }
-    }
-
-    @inline(__always)
-    private static func field(_ base: Value, _ site: LoomFieldSite, _ steps: inout Int) -> Value {
-        if let v = site.read(value: base) { return v }
-        if case let .string(s) = base { steps += s.utf8.count >> 5 }
-        return VM.field(base, site.name)
     }
 
     @inline(never)
