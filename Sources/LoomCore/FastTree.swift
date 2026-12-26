@@ -151,6 +151,7 @@ final class FastTree {
     private let fields: [LoomFieldSite]
     private let root: Int32
     let usesEnvironment: Bool
+    var usesProgram: Bool { !program.isEmpty }
 
     private init(nodes: [Node], kids: [Int32], scalars: [ScalarNode], fields: [LoomFieldSite], root: Int32, usesEnvironment: Bool) {
         self.nodes = nodes
