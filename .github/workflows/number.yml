@@ -9,16 +9,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: ['swift:6.2.3-noble', 'swift:6.4-noble']
-        variant: [base, A, B]
+        image: ['swift:6.4-noble']
+        variant: [base, A]
     container: ${{ matrix.image }}
     steps:
-      - run: apt-get update && apt-get install -y valgrind
+      - run: apt-get update && apt-get install -y valgrind binutils
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - run: git config --global --add safe.directory '*' && bash bench-tier/run.sh ${{ matrix.variant }}
       - uses: actions/upload-artifact@v4
         with:
-          name: dump-${{ matrix.variant }}-${{ strategy.job-index }}
-          path: dump.txt
+          name: prof-${{ matrix.variant }}-${{ strategy.job-index }}
+          path: prof
