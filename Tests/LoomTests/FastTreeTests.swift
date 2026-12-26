@@ -343,7 +343,8 @@ final class FastTreeTests: XCTestCase {
         let pairs: [(Value, BinaryOp, Value, Value)] = [
             (.int(.max), .add, 1, top), (.int(.min), .sub, 1, .double(-9_223_372_036_854_775_808)), (.int(.min), .mul, -1, top), (.int(.min), .div, -1, top), (.int(.min), .mod, -1, .null),
             (6, .div, 3, 2), (7, .div, 2, 3.5), (1, .div, 0, .null), (1.0, .div, 0.0, .null), (-7, .mod, 3, -1), (7, .mod, 0, .null), (7.5, .mod, 2, 1.5), (7, .mod, 2.0, 1.0), (7, .mod, 0.0, .null),
-            (true, .add, 1, 2.0), (.null, .add, 1, .null), (true, .eq, 1, false), (.null, .lt, 1, false), (.null, .le, .null, false), (.null, .eq, .null, true), (true, .gt, 0, true),
+            (2, .add, 3, 5), (2.5, .add, 1, 3.5), (2, .mul, 3, 6), (true, .mul, 2.5, 2.5), (7.5, .div, 2, 3.75), (-7.5, .mod, 2, -1.5), (.double(.infinity), .sub, 1, .double(.infinity)),
+            (0, .and, 5, 0), (0, .or, 5, 5), (.null, .coalesce, 0, 0), (true, .ne, true, false), (true, .add, 1, 2.0), (.null, .add, 1, .null), (true, .eq, 1, false), (.null, .lt, 1, false), (.null, .le, .null, false), (.null, .eq, .null, true), (true, .gt, 0, true),
             (nan, .le, 1, true), (nan, .ge, 1.0, true), (nan, .lt, 1, false), (nan, .eq, nan, false), (nan, .ne, nan, true),
             (past, .eq, even, false), (past, .gt, even, true), (even, .lt, past, true), (3, .eq, 3.0, true), (0.0, .eq, -0.0, true),
             ("2.5", .sub, 1, 1.5), ("2", .mul, "3", 6.0), ("x", .sub, 1, .null), ("2", .lt, 10, true), ("x", .lt, 1, false), ("x", .ge, 1, false), ("2", .lt, "10", false), ("2", .eq, 2, false), (.list([1]), .add, 1, .null),

@@ -1599,7 +1599,9 @@ public enum VM {
         case .and: return a.isTruthy ? b : a
         case .or: return a.isTruthy ? a : b
         case .coalesce: return a == .null ? b : a
-        case .sub, .mul, .div, .mod: return KMath.binary(op, KS(number: a), KS(number: b)).value
+        case .sub, .mul, .div, .mod:
+            let x = KS(number: a)
+            return x.tag == KS.tNull ? .null : KMath.binary(op, x, KS(number: b)).value
         }
     }
 
@@ -1703,15 +1705,6 @@ public enum VM {
     static func contains(_ a0: Value, _ a1: Value) -> Value {
         switch a0 {
         case let .list(items):
-            if case let .int(target) = a1 {
-                return .bool(items.contains { item in
-                    switch item {
-                    case let .int(value): return value == target
-                    case let .double(value): return Int(exactly: value) == target
-                    default: return false
-                    }
-                })
-            }
             return .bool(items.contains { equal($0, a1) })
         case let .string(s):
             return .bool(LoomText.contains(s, a1.text))

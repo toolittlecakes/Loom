@@ -1528,14 +1528,7 @@ struct KFieldScan {
     private func scanNumbers(_ rows: [Value], _ number: Int, _ key: Value, _ cache: inout UInt64, _ names: [String], _ name: Int32, _ steps: inout Int) -> Value? {
         scanFields(rows, &cache, &steps, missing: false, negated: test == .unequal) { values, index, steps in
             if case let .int(field) = values[index] { return field == number }
-            switch values[index] {
-            case let .double(field): return Int(exactly: field) == number
-            case .null, .bool: return false
-            case let .string(field):
-                steps += field.utf8.count >> 5
-                return false
-            default: return nil
-            }
+            return KFieldScan.equality(values[index], key, &steps)
         } others: { at, cache, steps in
             KFieldScan.equal(rows, at, key, &cache, names, name, &steps)
         }

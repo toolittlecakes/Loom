@@ -17,4 +17,4 @@ for e in $(seq 0 83); do echo "op $e"; done | xargs -P4 -L1 bash -c 'one $0 $1' 
 export k=$PWD/.build/release/KernelBench
 kern() { ir() { valgrind --tool=callgrind --callgrind-out-file=/dev/null $k $1 $2 2>&1 | awk '/Collected/{print $4}'; }; a=$(ir $1 0); c=$(ir $1 60); echo "KERNEL $1 $v $(( (c - a) / 60 ))"; }
 export -f kern
-printf '%s\n' map place store locals short placenested findeq filterlt filterdbl filterbool sortdbl hasdbl negmod | xargs -P4 -L1 bash -c 'kern $0'
+printf '%s\n' map place store locals short placenested findeq filterlt filterdbl filterbool sortdbl hasdbl hasint hasnone negmod | xargs -P4 -L1 bash -c 'kern $0'
