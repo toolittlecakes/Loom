@@ -1,5 +1,5 @@
 diff --git a/Sources/LoomCore/Expr.swift b/Sources/LoomCore/Expr.swift
-index 814a1e06f..3a2b59b00 100644
+index 814a1e06f..13c5a52ae 100644
 --- a/Sources/LoomCore/Expr.swift
 +++ b/Sources/LoomCore/Expr.swift
 @@ -1073,11 +1073,7 @@ public enum VM {
@@ -63,7 +63,7 @@ index 814a1e06f..3a2b59b00 100644
      }
  
      @inline(__always)
-@@ -1593,108 +1570,43 @@ public enum VM {
+@@ -1593,73 +1570,21 @@ public enum VM {
      }
  
      @inline(__always)
@@ -147,10 +147,7 @@ index 814a1e06f..3a2b59b00 100644
          }
      }
  
-     static func mixed(_ op: BinaryOp, _ a: Value, _ b: Value) -> Value {
-+        if let x = KS(a), let y = KS(b) { return KMath.binary(op, x, y).value }
-         switch op {
-         case .add:
+@@ -1669,32 +1594,18 @@ public enum VM {
              if case let .string(x) = a { return joined(x, b.text) }
              if case let .string(y) = b { return joined(a.text, y) }
              if case let .list(x) = a, case let .list(y) = b, x.count + y.count <= collectionLimit { return admitted(.list(x + y)) }
@@ -171,7 +168,7 @@ index 814a1e06f..3a2b59b00 100644
 -            }
 -            guard let x = a.asDouble, let y = b.asDouble, y != 0 else { return .null }
 -            return .double(x.truncatingRemainder(dividingBy: y))
-+            return .null
++            return KMath.binary(op, KS(number: a), KS(number: b)).value
          case .eq: return .bool(equal(a, b))
          case .ne: return .bool(!equal(a, b))
 -        case .lt: return .bool((compare(a, b) ?? 0) < 0)
@@ -190,7 +187,7 @@ index 814a1e06f..3a2b59b00 100644
          }
      }
  
-@@ -1835,35 +1747,6 @@ public enum VM {
+@@ -1835,35 +1746,6 @@ public enum VM {
          return below < 0 ? low : above > 0 ? high : value
      }
  
@@ -226,7 +223,7 @@ index 814a1e06f..3a2b59b00 100644
      static func call(_ fn: Builtin, _ args: ValueBuffer, _ env: LoomEnvironment?) -> Value {
          let a0 = args.first ?? .null
          let a1 = args.count > 1 ? args[1] : .null
-@@ -1887,7 +1770,7 @@ public enum VM {
+@@ -1887,7 +1769,7 @@ public enum VM {
              if args.count == 2 { return greatest(a0, a1) }
              return (args.count == 1 ? (a0.asList ?? []) : Array(args)).filter { !$0.isNull }.max { (compare($0, $1) ?? 0) < 0 } ?? .null
          case .abs, .round, .floor, .ceil, .sin, .cos, .tan, .atan2, .sqrt, .pow:
