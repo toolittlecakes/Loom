@@ -262,7 +262,7 @@ index 82706e6fe..f6563392c 100644
      }
  
 diff --git a/Sources/LoomCore/Kernel.swift b/Sources/LoomCore/Kernel.swift
-index e68973c96..81637ba8d 100644
+index e68973c96..9000fb3bb 100644
 --- a/Sources/LoomCore/Kernel.swift
 +++ b/Sources/LoomCore/Kernel.swift
 @@ -45,6 +45,11 @@ struct KS {
@@ -389,22 +389,38 @@ index e68973c96..81637ba8d 100644
          case .null: return equalsNull(key)
          default:
              if KCompiler.isScalar(key) {
-@@ -1800,7 +1777,13 @@ enum KMath {
+@@ -1799,10 +1776,14 @@ enum KMath {
+     }
  
      @inline(never)
-     static func slow(_ op: BinaryOp, _ a: KS, _ b: KS) -> KS {
+-    static func slow(_ op: BinaryOp, _ a: KS, _ b: KS) -> KS {
 -        KS(VM.binary(op, a.value, b.value)) ?? .null
-+        guard let x = a.asDouble, let y = b.asDouble else {
-+            switch op {
-+            case .lt, .le, .gt, .ge: return .bool(false)
-+            default: return .null
-+            }
-+        }
-+        return binary(op, .double(x), .double(y))
++    static func converted(_ a: KS, _ b: KS, _ rule: (Double, Double) -> KS) -> KS {
++        guard let x = a.asDouble, let y = b.asDouble else { return .null }
++        return rule(x, y)
+     }
+ 
++    @inline(never)
++    static func order(_ a: KS, _ b: KS) -> Int? { compare(a, b) }
++
+     @inline(__always)
+     static func mixed(_ a: KS, _ b: KS) -> Bool {
+         (a.tag & 0xFE) == 2 && (b.tag & 0xFE) == 2
+@@ -1822,7 +1803,7 @@ enum KMath {
+             return o ? .double(Double(a.i) + Double(b.i)) : .int(r)
+         }
+         if mixed(a, b) { return .double(real(a) + real(b)) }
+-        return slow(.add, a, b)
++        return converted(a, b) { .double($0 + $1) }
      }
  
      @inline(__always)
-@@ -1838,9 +1821,9 @@ enum KMath {
+@@ -1834,13 +1815,13 @@ enum KMath {
+             return o ? .double(Double(a.i) - Double(b.i)) : .int(r)
+         }
+         if mixed(a, b) { return .double(real(a) - real(b)) }
+-        return slow(.sub, a, b)
++        return converted(a, b) { .double($0 - $1) }
      }
  
      @inline(__always)
@@ -417,20 +433,73 @@ index e68973c96..81637ba8d 100644
      }
  
      @inline(__always)
-@@ -1873,7 +1856,11 @@ enum KMath {
+@@ -1852,7 +1833,7 @@ enum KMath {
+             return o ? .double(Double(a.i) * Double(b.i)) : .int(r)
+         }
+         if mixed(a, b) { return .double(real(a) * real(b)) }
+-        return slow(.mul, a, b)
++        return converted(a, b) { .double($0 * $1) }
+     }
+ 
+     @inline(__always)
+@@ -1868,13 +1849,17 @@ enum KMath {
+             let y = real(b)
+             return y != 0 ? .double(real(a) / y) : .null
+         }
+-        return slow(.div, a, b)
++        return converted(a, b) { $1 != 0 ? .double($0 / $1) : .null }
+     }
  
      @inline(__always)
      static func mod(_ a: KS, _ b: KS) -> KS {
 -        if KS.pair(a, b) == KS.ii, b.i != 0, !(a.i == .min && b.i == -1) { return .int(a.i % b.i) }
+-        return slow(.mod, a, b)
 +        if KS.pair(a, b) == KS.ii { return b.i == 0 || (a.i == .min && b.i == -1) ? .null : .int(a.i % b.i) }
 +        if mixed(a, b) {
 +            let y = real(b)
 +            return y != 0 ? .double(real(a).truncatingRemainder(dividingBy: y)) : .null
 +        }
-         return slow(.mod, a, b)
++        return converted(a, b) { $1 != 0 ? .double($0.truncatingRemainder(dividingBy: $1)) : .null }
      }
  
-@@ -1921,7 +1908,7 @@ enum KMath {
+     @inline(__always)
+@@ -1883,7 +1868,7 @@ enum KMath {
+         if k == KS.dd { return .bool(a.d < b.d) }
+         if k == KS.ii { return .bool(a.i < b.i) }
+         if mixed(a, b) { return .bool(mixedOrder(a, b) < 0) }
+-        return slow(.lt, a, b)
++        return .bool((order(a, b) ?? 0) < 0)
+     }
+ 
+     @inline(__always)
+@@ -1892,7 +1877,7 @@ enum KMath {
+         if k == KS.dd { return .bool(!(a.d > b.d)) }
+         if k == KS.ii { return .bool(a.i <= b.i) }
+         if mixed(a, b) { return .bool(mixedOrder(a, b) <= 0) }
+-        return slow(.le, a, b)
++        return .bool(order(a, b).map { $0 <= 0 } ?? false)
+     }
+ 
+     @inline(__always)
+@@ -1901,7 +1886,7 @@ enum KMath {
+         if k == KS.dd { return .bool(a.d > b.d) }
+         if k == KS.ii { return .bool(a.i > b.i) }
+         if mixed(a, b) { return .bool(mixedOrder(a, b) > 0) }
+-        return slow(.gt, a, b)
++        return .bool((order(a, b) ?? 0) > 0)
+     }
+ 
+     @inline(__always)
+@@ -1910,7 +1895,7 @@ enum KMath {
+         if k == KS.dd { return .bool(!(a.d < b.d)) }
+         if k == KS.ii { return .bool(a.i >= b.i) }
+         if mixed(a, b) { return .bool(mixedOrder(a, b) >= 0) }
+-        return slow(.ge, a, b)
++        return .bool(order(a, b).map { $0 >= 0 } ?? false)
+     }
+ 
+     @inline(__always)
+@@ -1921,7 +1906,7 @@ enum KMath {
          if mixed(a, b) {
              return a.tag == KS.tInt ? Int(exactly: b.d) == a.i : Int(exactly: a.d) == b.i
          }
@@ -439,7 +508,7 @@ index e68973c96..81637ba8d 100644
      }
  
      @inline(__always)
-@@ -1944,11 +1931,6 @@ enum KMath {
+@@ -1944,11 +1929,6 @@ enum KMath {
          }
      }
  
@@ -451,7 +520,7 @@ index e68973c96..81637ba8d 100644
      @inline(__always)
      private static func mixedOrder(_ a: KS, _ b: KS) -> Int {
          a.tag == KS.tInt ? VM.integerDoubleOrder(a.i, b.d) : -VM.integerDoubleOrder(b.i, a.d)
-@@ -1963,11 +1945,32 @@ enum KMath {
+@@ -1963,11 +1943,32 @@ enum KMath {
          return x < y ? -1 : (x > y ? 1 : 0)
      }
  
