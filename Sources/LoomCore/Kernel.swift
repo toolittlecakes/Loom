@@ -1,6 +1,6 @@
 import Foundation
 
-struct KS {
+struct KS: IntegerResult {
     var bits: UInt64
     var tag: UInt8
 
@@ -939,7 +939,7 @@ final class Kernel {
                 let k = s[Int(i.b)]
                 let n = Int(i.a)
                 if k.tag == KS.tInt, k.i >= 0, k.i < l[n].count {
-                    guard let x = KMath.scalar(l[n][k.i]) else { return false }
+                    guard let x = KS(l[n][k.i]) else { return false }
                     s[d] = x
                 } else {
                     guard let x = KS(VM.subscriptValue(.list(l[n]), k.value)) else { return false }
@@ -1778,17 +1778,6 @@ enum KMath {
             }
         }
         return KS(fieldMiss(x, &cache, names, n))
-    }
-
-    @inline(__always)
-    static func scalar(_ x: Value) -> KS? {
-        switch x {
-        case let .double(y): return .double(y)
-        case let .int(y): return .int(y)
-        case let .bool(y): return .bool(y)
-        case .null: return .null
-        default: return nil
-        }
     }
 
     @inline(never)
