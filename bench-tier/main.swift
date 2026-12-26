@@ -40,6 +40,14 @@ let expressions = [
     "floor(it.name) == nil ? clamp(t, 1, 3) : max(s, 1)",
     "max(list, 3) == 3 || min(flag, list) == nil",
     "flag ? cos(n) : it.online ? sin(n) : it.tags.count + floor(t)",
+    "flag && n > 2",
+    "n > 9 || flag",
+    "(rec.missing ?? n) * 2",
+    "rec.flag && n > 2 || tick < 0 ? n * 2 : 1",
+    "s.count",
+    "t.count + 1",
+    "it.tags.count",
+    "it.missing ?? tick",
 ]
 
 let tier = CommandLine.arguments[1], wanted = Int(CommandLine.arguments[2])!, rounds = Int(CommandLine.arguments[3])!

@@ -171,6 +171,7 @@ final class FastTree {
         var code: [ScalarOp] = []
         var fields: [LoomFieldSite] = []
         var total = 0
+        code.reserveCapacity(nodes.count * 2)
         func emit(_ i: Int32) -> Bool {
             var o = ScalarOp()
             o.dst = UInt8(i)
@@ -337,7 +338,8 @@ final class FastTree {
             return steps <= VM.stepLimit ? o.value(slots, locals, &steps) : nil
         case let .field(b, f):
             guard let base = eval(n, k, b, slots, locals, env, &steps), step(&steps) else { return nil }
-            return f.read(value: base) ?? VM.chargedField(base, f, &steps)
+            if case let .record(r) = base { return f.read(r) }
+            return VM.chargedField(base, f, &steps)
         case let .unary(op, a):
             guard let v = eval(n, k, a, slots, locals, env, &steps), step(&steps) else { return nil }
             switch op {

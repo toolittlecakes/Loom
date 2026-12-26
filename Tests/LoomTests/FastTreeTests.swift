@@ -140,6 +140,22 @@ final class FastTreeTests: XCTestCase {
         }
     }
 
+    func testScalarShortCircuitsMatchTheInterpreterWithTheSameSteps() throws {
+        let values: [Value] = [.null, .bool(false), .bool(true), .int(0), .int(3), .int(.min), .double(0), .double(.nan), .double(1.5)]
+        for op in [BinaryOp.and, .or, .coalesce] {
+            let ex = Expr(code: [.slot(0), .shortCircuit(op, 3), .slot(1), .slot(2), .binary(.add)])
+            let tree = try XCTUnwrap(FastTree.build(ex.code))
+            for x in values {
+                for y in values {
+                    var a = 0, b = 0
+                    let expected = VM.interpret(ex, [x, y, .int(1)], [], nil, [ex], 0, &a, VMStack.current)
+                    XCTAssertEqual("\(tree.eval([x, y, .int(1)], [], nil, &b))", "\(expected)", "\(op) \(x) \(y)")
+                    XCTAssertEqual(a, b, "\(op) \(x) \(y)")
+                }
+            }
+        }
+    }
+
     func testClampPutsTheNumberBetweenItsBounds() throws {
         let tree = try XCTUnwrap(FastTree.build([.slot(0), .slot(1), .slot(2), .call(.clamp, 3)]))
         func clamp(_ value: Double, _ low: Double, _ high: Double) -> Value {
