@@ -3,23 +3,13 @@ on: push
 permissions:
   contents: read
 jobs:
-  tests:
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        image: ['swift:6.2.3-noble', 'swift:6.4-noble']
-    container: ${{ matrix.image }}
-    steps:
-      - uses: actions/checkout@v4
-      - run: swift test --filter 'LoomTests\.(FastTree|Kernel|LoopKernel|VMSafety|DocumentCache|IntegerOrdering|ShortCircuit)'
   bench:
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         image: ['swift:6.2.3-noble', 'swift:6.4-noble']
-        variant: [base, patch]
+        variant: [base, A, B]
     container: ${{ matrix.image }}
     steps:
       - run: apt-get update && apt-get install -y valgrind

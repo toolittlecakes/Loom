@@ -15,12 +15,32 @@ struct KCondition {
 
         @inline(__always)
         func orders(_ value: Value, _ key: Value) -> Bool? {
-            guard let x = KS(value), let y = KS(key) else { return nil }
+            switch value {
+            case let .int(x):
+                if case let .int(y) = key { return orders(x, y) }
+                if case let .double(y) = key { return orders(VM.integerDoubleOrder(x, y), 0) }
+            case let .double(x):
+                if case let .double(y) = key {
+                    switch self {
+                    case .less: return x < y
+                    case .atMost: return !(x > y)
+                    case .greater: return x > y
+                    default: return !(x < y)
+                    }
+                }
+                if case let .int(y) = key { return orders(0, VM.integerDoubleOrder(y, x)) }
+            default: break
+            }
+            return nil
+        }
+
+        @inline(__always)
+        private func orders(_ x: Int, _ y: Int) -> Bool {
             switch self {
-            case .less: return KMath.lt(x, y).isTruthy
-            case .atMost: return KMath.le(x, y).isTruthy
-            case .greater: return KMath.gt(x, y).isTruthy
-            default: return KMath.ge(x, y).isTruthy
+            case .less: return x < y
+            case .atMost: return x <= y
+            case .greater: return x > y
+            default: return x >= y
             }
         }
     }

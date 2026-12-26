@@ -269,7 +269,8 @@ final class FastTree {
                     let v = r[Int(o.a)]
                     switch o.unary {
                     case .not: r[Int(o.dst)] = .bool(!v.isTruthy)
-                    case .neg: r[Int(o.dst)] = KMath.negated(v)
+                    case .neg:
+                        if let x = v.int, x != .min { r[Int(o.dst)] = .int(0 &- x) } else { r[Int(o.dst)] = .double(-(v.asDouble ?? 0)) }
                     }
                 case .binary:
                     s += 1
@@ -351,7 +352,12 @@ final class FastTree {
             return field(base, f, &steps)
         case let .unary(op, a):
             guard let v = eval(n, k, a, slots, locals, env, &steps), step(&steps) else { return nil }
-            return VM.unary(op, v)
+            switch op {
+            case .not: return .bool(!v.isTruthy)
+            case .neg:
+                if case let .int(x) = v, x != .min { return .int(0 &- x) }
+                return .double(-(v.asDouble ?? 0))
+            }
         case let .binary(op, x, y):
             guard let a = eval(n, k, x, slots, locals, env, &steps), let b = eval(n, k, y, slots, locals, env, &steps), step(&steps) else { return nil }
             steps += VM.binaryCost(op, a, b)
@@ -409,7 +415,7 @@ final class FastTree {
         case .min: return KS(VM.least(a.value, b.value))
         case .max: return KS(VM.greatest(a.value, b.value))
         case .clamp: return KS(VM.clamp(a.value, b.value, c.value))
-        default: return KMath.number(fn, a, b)
+        default: return KS(VM.number(fn, a.value, b.value))
         }
     }
 
