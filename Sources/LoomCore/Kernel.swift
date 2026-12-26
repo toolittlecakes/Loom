@@ -1,6 +1,6 @@
 import Foundation
 
-struct KS: IntegerResult {
+struct KS {
     var bits: UInt64
     var tag: UInt8
 
@@ -1922,6 +1922,26 @@ enum KMath {
             return a.tag == KS.tInt ? Int(exactly: b.d) == a.i : Int(exactly: a.d) == b.i
         }
         return slowEqual(a, b)
+    }
+
+    @inline(__always)
+    static func binary(_ op: BinaryOp, _ a: KS, _ b: KS) -> KS {
+        switch op {
+        case .add: return add(a, b)
+        case .sub: return sub(a, b)
+        case .mul: return mul(a, b)
+        case .div: return div(a, b)
+        case .mod: return mod(a, b)
+        case .lt: return lt(a, b)
+        case .le: return le(a, b)
+        case .gt: return gt(a, b)
+        case .ge: return ge(a, b)
+        case .eq: return .bool(equal(a, b))
+        case .ne: return .bool(!equal(a, b))
+        case .and: return a.isTruthy ? b : a
+        case .or: return a.isTruthy ? a : b
+        case .coalesce: return a.tag == KS.tNull ? b : a
+        }
     }
 
     @inline(never)

@@ -274,10 +274,7 @@ final class FastTree {
                     }
                 case .binary:
                     s += 1
-                    let a = r[Int(o.a)], b = r[Int(o.b)]
-                    if let x = a.int, let y = b.int, let v: KS = VM.integers(o.binary, x, y) { r[Int(o.dst)] = v; continue }
-                    guard let v = KS(VM.mixed(o.binary, a.value, b.value)) else { return nil }
-                    r[Int(o.dst)] = v
+                    r[Int(o.dst)] = KMath.binary(o.binary, r[Int(o.a)], r[Int(o.b)])
                 case .call:
                     s += 1
                     guard let v = call(o.builtin, r[Int(o.a)], r[Int(o.b)], r[Int(o.target)]) else { return nil }
