@@ -1674,15 +1674,8 @@ struct KFieldScan {
 
     @inline(__always)
     static func equality(_ value: Value, _ key: Value, _ steps: inout Int) -> Bool? {
+        if let x = KS(value), let y = KS(key) { return KMath.equal(x, y) }
         switch value {
-        case let .int(x):
-            if case let .int(y) = key { return x == y }
-            if case let .double(y) = key { return Int(exactly: y) == x }
-            if case .null = key { return false }
-        case let .double(x):
-            if case let .double(y) = key { return x == y }
-            if case let .int(y) = key { return Int(exactly: x) == y }
-            if case .null = key { return false }
         case let .string(x):
             if case let .string(y) = key {
                 steps += (x.utf8.count >> 5) + (y.utf8.count >> 5)
@@ -1692,9 +1685,7 @@ struct KFieldScan {
                 steps += x.utf8.count >> 5
                 return false
             }
-        case let .bool(x):
-            if case let .bool(y) = key { return x == y }
-            if case .null = key { return false }
+        case .bool, .int, .double: break
         case .null: return equalsNull(key)
         default:
             if KCompiler.isScalar(key) {

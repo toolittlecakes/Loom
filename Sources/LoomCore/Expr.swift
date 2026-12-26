@@ -1575,8 +1575,13 @@ public enum VM {
 
     @inline(__always)
     static func binary(_ op: BinaryOp, _ a: Value, _ b: Value) -> Value {
-        if let x = KS(a), let y = KS(b) { return KMath.binary(op, x, y).value }
-        return mixed(op, a, b)
+        switch (a, b) {
+        case let (.int(x), .int(y)): return KMath.binary(op, .int(x), .int(y)).value
+        case let (.double(x), .double(y)): return KMath.binary(op, .double(x), .double(y)).value
+        default:
+            if let x = KS(a), let y = KS(b) { return KMath.binary(op, x, y).value }
+            return mixed(op, a, b)
+        }
     }
 
     static func mixed(_ op: BinaryOp, _ a: Value, _ b: Value) -> Value {
@@ -1585,7 +1590,7 @@ public enum VM {
             if case let .string(x) = a { return joined(x, b.text) }
             if case let .string(y) = b { return joined(a.text, y) }
             if case let .list(x) = a, case let .list(y) = b, x.count + y.count <= collectionLimit { return admitted(.list(x + y)) }
-            return .null
+            return KMath.binary(op, KS(number: a), KS(number: b)).value
         case .eq: return .bool(equal(a, b))
         case .ne: return .bool(!equal(a, b))
         case .lt, .le, .gt, .ge:
