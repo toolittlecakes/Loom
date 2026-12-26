@@ -1,5 +1,5 @@
 diff --git a/Sources/LoomCore/Expr.swift b/Sources/LoomCore/Expr.swift
-index 814a1e06f..30d64e16e 100644
+index 814a1e06f..e6d933256 100644
 --- a/Sources/LoomCore/Expr.swift
 +++ b/Sources/LoomCore/Expr.swift
 @@ -1073,11 +1073,7 @@ public enum VM {
@@ -140,10 +140,10 @@ index 814a1e06f..30d64e16e 100644
 +    static func binary(_ op: BinaryOp, _ a: Value, _ b: Value) -> Value {
 +        switch a {
 +        case let .int(x):
-+            if case let .int(y) = b { return KMath.binary(op, .int(x), .int(y)).value }
++            if case let .int(y) = b { return KMath.integers(op, x, y).value }
 +            if case let .double(y) = b { return KMath.binary(op, .int(x), .double(y)).value }
 +        case let .double(x):
-+            if case let .double(y) = b { return KMath.binary(op, .double(x), .double(y)).value }
++            if case let .double(y) = b { return KMath.doubles(op, x, y).value }
 +            if case let .int(y) = b { return KMath.binary(op, .double(x), .int(y)).value }
 +        default: break
          }
@@ -262,7 +262,7 @@ index 82706e6fe..f6563392c 100644
      }
  
 diff --git a/Sources/LoomCore/Kernel.swift b/Sources/LoomCore/Kernel.swift
-index e68973c96..9000fb3bb 100644
+index e68973c96..9445c7e5e 100644
 --- a/Sources/LoomCore/Kernel.swift
 +++ b/Sources/LoomCore/Kernel.swift
 @@ -45,6 +45,11 @@ struct KS {
@@ -277,7 +277,41 @@ index e68973c96..9000fb3bb 100644
      @inline(__always)
      var value: Value {
          switch tag {
-@@ -720,19 +725,10 @@ final class Kernel {
+@@ -89,6 +94,8 @@ struct KS {
+ 
+     static let dd: UInt16 = 0x0303
+     static let ii: UInt16 = 0x0202
++    static let id: UInt16 = 0x0203
++    static let di: UInt16 = 0x0302
+ }
+ 
+ enum KOp: UInt8 {
+@@ -700,15 +707,15 @@ final class Kernel {
+             let d = Int(i.d)
+             switch i.op {
+             case .smov: s[d] = s[Int(i.a)]
+-            case .sadd: s[d] = KMath.add(s[Int(i.a)], s[Int(i.b)])
+-            case .ssub: s[d] = KMath.sub(s[Int(i.a)], s[Int(i.b)])
+-            case .smul: s[d] = KMath.mul(s[Int(i.a)], s[Int(i.b)])
+-            case .sdiv: s[d] = KMath.div(s[Int(i.a)], s[Int(i.b)])
+-            case .smod: s[d] = KMath.mod(s[Int(i.a)], s[Int(i.b)])
+-            case .slt: s[d] = KMath.lt(s[Int(i.a)], s[Int(i.b)])
+-            case .sle: s[d] = KMath.le(s[Int(i.a)], s[Int(i.b)])
+-            case .sgt: s[d] = KMath.gt(s[Int(i.a)], s[Int(i.b)])
+-            case .sge: s[d] = KMath.ge(s[Int(i.a)], s[Int(i.b)])
++            case .sadd: s[d] = KMath.binary(.add, s[Int(i.a)], s[Int(i.b)])
++            case .ssub: s[d] = KMath.binary(.sub, s[Int(i.a)], s[Int(i.b)])
++            case .smul: s[d] = KMath.binary(.mul, s[Int(i.a)], s[Int(i.b)])
++            case .sdiv: s[d] = KMath.binary(.div, s[Int(i.a)], s[Int(i.b)])
++            case .smod: s[d] = KMath.binary(.mod, s[Int(i.a)], s[Int(i.b)])
++            case .slt: s[d] = KMath.binary(.lt, s[Int(i.a)], s[Int(i.b)])
++            case .sle: s[d] = KMath.binary(.le, s[Int(i.a)], s[Int(i.b)])
++            case .sgt: s[d] = KMath.binary(.gt, s[Int(i.a)], s[Int(i.b)])
++            case .sge: s[d] = KMath.binary(.ge, s[Int(i.a)], s[Int(i.b)])
+             case .seq: s[d] = .bool(KMath.equal(s[Int(i.a)], s[Int(i.b)]))
+             case .sne: s[d] = .bool(!KMath.equal(s[Int(i.a)], s[Int(i.b)]))
+             case .sand:
+@@ -720,19 +727,10 @@ final class Kernel {
              case .scoal:
                  let a = s[Int(i.a)]
                  s[d] = a.tag == KS.tNull ? s[Int(i.b)] : a
@@ -300,16 +334,124 @@ index e68973c96..9000fb3bb 100644
              case .smin:
                  let a = s[Int(i.a)], b = s[Int(i.b)]
                  s[d] = a.tag == KS.tNull || (b.tag != KS.tNull && (KMath.compare(b, a) ?? 0) < 0) ? b : a
-@@ -814,7 +810,7 @@ final class Kernel {
+@@ -767,7 +765,7 @@ final class Kernel {
+                 if case let .list(rows) = source {
+                     for row in rows {
+                         guard let field = KMath.fieldS(row, &cache[Int(i.c)], f.names, i.e) else { return false }
+-                        total = KMath.add(total, field)
++                        total = KMath.binary(.add, total, field)
+                         st &+= 3
+                         if st > VM.stepLimit { return false }
+                     }
+@@ -814,7 +812,7 @@ final class Kernel {
                  if case let .list(rows) = source {
                      for row in rows {
                          guard let value = KMath.fieldS(row, &cache[Int(i.c)], f.names, i.e) else { return false }
 -                        if KMath.lt(KMath.abs(KMath.sub(value, center)), limit).isTruthy {
-+                        if KMath.lt(KMath.number(.abs, KMath.sub(value, center)), limit).isTruthy {
++                        if KMath.binary(.lt, KMath.number(.abs, KMath.binary(.sub, value, center)), limit).isTruthy {
                              matches.append(row)
                          }
                          st &+= 8
-@@ -1064,19 +1060,14 @@ final class Kernel {
+@@ -838,54 +836,54 @@ final class Kernel {
+                 guard n.tag == KS.tInt else { return false }
+                 pc = next >= n.i ? Int(t.a) : Int(i.a) + 1
+             case .mulAddL:
+-                let t = KMath.mul(s[Int(i.a)], s[Int(i.b)])
++                let t = KMath.binary(.mul, s[Int(i.a)], s[Int(i.b)])
+                 s[Int(i.e)] = t
+-                s[d] = KMath.add(t, s[Int(i.c)])
++                s[d] = KMath.binary(.add, t, s[Int(i.c)])
+                 pc &+= 1
+             case .mulAddR:
+-                let t = KMath.mul(s[Int(i.a)], s[Int(i.b)])
++                let t = KMath.binary(.mul, s[Int(i.a)], s[Int(i.b)])
+                 s[Int(i.e)] = t
+-                s[d] = KMath.add(s[Int(i.c)], t)
++                s[d] = KMath.binary(.add, s[Int(i.c)], t)
+                 pc &+= 1
+             case .mulSubL:
+-                let t = KMath.mul(s[Int(i.a)], s[Int(i.b)])
++                let t = KMath.binary(.mul, s[Int(i.a)], s[Int(i.b)])
+                 s[Int(i.e)] = t
+-                s[d] = KMath.sub(t, s[Int(i.c)])
++                s[d] = KMath.binary(.sub, t, s[Int(i.c)])
+                 pc &+= 1
+             case .mulSubR:
+-                let t = KMath.mul(s[Int(i.a)], s[Int(i.b)])
++                let t = KMath.binary(.mul, s[Int(i.a)], s[Int(i.b)])
+                 s[Int(i.e)] = t
+-                s[d] = KMath.sub(s[Int(i.c)], t)
++                s[d] = KMath.binary(.sub, s[Int(i.c)], t)
+                 pc &+= 1
+             case .subMulL:
+-                let t = KMath.sub(s[Int(i.a)], s[Int(i.b)])
++                let t = KMath.binary(.sub, s[Int(i.a)], s[Int(i.b)])
+                 s[Int(i.e)] = t
+-                s[d] = KMath.mul(t, s[Int(i.c)])
++                s[d] = KMath.binary(.mul, t, s[Int(i.c)])
+                 pc &+= 1
+             case .subMulR:
+-                let t = KMath.sub(s[Int(i.a)], s[Int(i.b)])
++                let t = KMath.binary(.sub, s[Int(i.a)], s[Int(i.b)])
+                 s[Int(i.e)] = t
+-                s[d] = KMath.mul(s[Int(i.c)], t)
++                s[d] = KMath.binary(.mul, s[Int(i.c)], t)
+                 pc &+= 1
+             case .addMulL:
+-                let t = KMath.add(s[Int(i.a)], s[Int(i.b)])
++                let t = KMath.binary(.add, s[Int(i.a)], s[Int(i.b)])
+                 s[Int(i.e)] = t
+-                s[d] = KMath.mul(t, s[Int(i.c)])
++                s[d] = KMath.binary(.mul, t, s[Int(i.c)])
+                 pc &+= 1
+             case .addMulR:
+-                let t = KMath.add(s[Int(i.a)], s[Int(i.b)])
++                let t = KMath.binary(.add, s[Int(i.a)], s[Int(i.b)])
+                 s[Int(i.e)] = t
+-                s[d] = KMath.mul(s[Int(i.c)], t)
++                s[d] = KMath.binary(.mul, s[Int(i.c)], t)
+                 pc &+= 1
+             case .mulMulL:
+-                let t = KMath.mul(s[Int(i.a)], s[Int(i.b)])
++                let t = KMath.binary(.mul, s[Int(i.a)], s[Int(i.b)])
+                 s[Int(i.e)] = t
+-                s[d] = KMath.mul(t, s[Int(i.c)])
++                s[d] = KMath.binary(.mul, t, s[Int(i.c)])
+                 pc &+= 1
+             case .mulMulR:
+-                let t = KMath.mul(s[Int(i.a)], s[Int(i.b)])
++                let t = KMath.binary(.mul, s[Int(i.a)], s[Int(i.b)])
+                 s[Int(i.e)] = t
+-                s[d] = KMath.mul(s[Int(i.c)], t)
++                s[d] = KMath.binary(.mul, s[Int(i.c)], t)
+                 pc &+= 1
+             case .smov2:
+                 s[d] = s[Int(i.a)]
+@@ -895,19 +893,19 @@ final class Kernel {
+                 s[d] = s[Int(i.b)]
+                 pc = Int(i.a)
+             case .cltF:
+-                let r = KMath.lt(s[Int(i.b)], s[Int(i.c)])
++                let r = KMath.binary(.lt, s[Int(i.b)], s[Int(i.c)])
+                 s[d] = r
+                 pc = r.isTruthy ? pc &+ 1 : Int(i.a)
+             case .cleF:
+-                let r = KMath.le(s[Int(i.b)], s[Int(i.c)])
++                let r = KMath.binary(.le, s[Int(i.b)], s[Int(i.c)])
+                 s[d] = r
+                 pc = r.isTruthy ? pc &+ 1 : Int(i.a)
+             case .cgtF:
+-                let r = KMath.gt(s[Int(i.b)], s[Int(i.c)])
++                let r = KMath.binary(.gt, s[Int(i.b)], s[Int(i.c)])
+                 s[d] = r
+                 pc = r.isTruthy ? pc &+ 1 : Int(i.a)
+             case .cgeF:
+-                let r = KMath.ge(s[Int(i.b)], s[Int(i.c)])
++                let r = KMath.binary(.ge, s[Int(i.b)], s[Int(i.c)])
+                 s[d] = r
+                 pc = r.isTruthy ? pc &+ 1 : Int(i.a)
+             case .elemColS:
+@@ -1064,19 +1062,14 @@ final class Kernel {
                  if changed { f.log.touch(i.a) }
                  list[k] = .record(rec)
                  f.slots[p] = .list(list)
@@ -337,7 +479,7 @@ index e68973c96..9000fb3bb 100644
              case .unbox:
                  guard let x = KS(v[Int(i.a)]) else { return false }
                  s[d] = x
-@@ -1086,8 +1077,7 @@ final class Kernel {
+@@ -1086,8 +1079,7 @@ final class Kernel {
                  v[d] = x
              case .notv: s[d] = .bool(!v[Int(i.a)].isTruthy)
              case .negv:
@@ -347,7 +489,7 @@ index e68973c96..9000fb3bb 100644
              case .localV:
                  v[d] = f.local(Int(i.a))
              case .localS:
-@@ -1538,14 +1528,7 @@ struct KFieldScan {
+@@ -1538,14 +1530,7 @@ struct KFieldScan {
      private func scanNumbers(_ rows: [Value], _ number: Int, _ key: Value, _ cache: inout UInt64, _ names: [String], _ name: Int32, _ steps: inout Int) -> Value? {
          scanFields(rows, &cache, &steps, missing: false, negated: test == .unequal) { values, index, steps in
              if case let .int(field) = values[index] { return field == number }
@@ -363,7 +505,7 @@ index e68973c96..9000fb3bb 100644
          } others: { at, cache, steps in
              KFieldScan.equal(rows, at, key, &cache, names, name, &steps)
          }
-@@ -1687,12 +1670,9 @@ struct KFieldScan {
+@@ -1687,12 +1672,9 @@ struct KFieldScan {
          switch value {
          case let .int(x):
              if case let .int(y) = key { return x == y }
@@ -379,7 +521,7 @@ index e68973c96..9000fb3bb 100644
          case let .string(x):
              if case let .string(y) = key {
                  steps += (x.utf8.count >> 5) + (y.utf8.count >> 5)
-@@ -1702,9 +1682,6 @@ struct KFieldScan {
+@@ -1702,9 +1684,6 @@ struct KFieldScan {
                  steps += x.utf8.count >> 5
                  return false
              }
@@ -389,138 +531,234 @@ index e68973c96..9000fb3bb 100644
          case .null: return equalsNull(key)
          default:
              if KCompiler.isScalar(key) {
-@@ -1799,10 +1776,14 @@ enum KMath {
+@@ -1798,119 +1777,85 @@ enum KMath {
+         return VM.subscriptValue(x, .int(k))
      }
  
-     @inline(never)
+-    @inline(never)
 -    static func slow(_ op: BinaryOp, _ a: KS, _ b: KS) -> KS {
 -        KS(VM.binary(op, a.value, b.value)) ?? .null
-+    static func converted(_ a: KS, _ b: KS, _ rule: (Double, Double) -> KS) -> KS {
-+        guard let x = a.asDouble, let y = b.asDouble else { return .null }
-+        return rule(x, y)
-     }
- 
-+    @inline(never)
-+    static func order(_ a: KS, _ b: KS) -> Int? { compare(a, b) }
-+
+-    }
+-
      @inline(__always)
-     static func mixed(_ a: KS, _ b: KS) -> Bool {
-         (a.tag & 0xFE) == 2 && (b.tag & 0xFE) == 2
-@@ -1822,7 +1803,7 @@ enum KMath {
-             return o ? .double(Double(a.i) + Double(b.i)) : .int(r)
-         }
-         if mixed(a, b) { return .double(real(a) + real(b)) }
--        return slow(.add, a, b)
-+        return converted(a, b) { .double($0 + $1) }
-     }
- 
-     @inline(__always)
-@@ -1834,13 +1815,13 @@ enum KMath {
-             return o ? .double(Double(a.i) - Double(b.i)) : .int(r)
-         }
-         if mixed(a, b) { return .double(real(a) - real(b)) }
--        return slow(.sub, a, b)
-+        return converted(a, b) { .double($0 - $1) }
-     }
- 
-     @inline(__always)
--    static func abs(_ a: KS) -> KS {
--        if a.tag == KS.tInt, a.i != .min { return .int(Swift.abs(a.i)) }
--        return a.asDouble.map { .double(Swift.abs($0)) } ?? .null
+-    static func mixed(_ a: KS, _ b: KS) -> Bool {
+-        (a.tag & 0xFE) == 2 && (b.tag & 0xFE) == 2
 +    static func negated(_ a: KS) -> KS {
 +        if a.tag == KS.tInt, a.i != .min { return .int(0 &- a.i) }
 +        return .double(-(a.asDouble ?? 0))
      }
  
      @inline(__always)
-@@ -1852,7 +1833,7 @@ enum KMath {
-             return o ? .double(Double(a.i) * Double(b.i)) : .int(r)
+-    static func real(_ a: KS) -> Double {
+-        a.tag == KS.tDouble ? a.d : Double(a.i)
+-    }
+-
+-    @inline(__always)
+-    static func add(_ a: KS, _ b: KS) -> KS {
+-        let k = KS.pair(a, b)
+-        if k == KS.dd { return .double(a.d + b.d) }
+-        if k == KS.ii {
+-            let (r, o) = a.i.addingReportingOverflow(b.i)
+-            return o ? .double(Double(a.i) + Double(b.i)) : .int(r)
++    static func integers(_ op: BinaryOp, _ x: Int, _ y: Int) -> KS {
++        switch op {
++        case .add:
++            let (r, o) = x.addingReportingOverflow(y)
++            return o ? .double(Double(x) + Double(y)) : .int(r)
++        case .sub:
++            let (r, o) = x.subtractingReportingOverflow(y)
++            return o ? .double(Double(x) - Double(y)) : .int(r)
++        case .mul:
++            let (r, o) = x.multipliedReportingOverflow(by: y)
++            return o ? .double(Double(x) * Double(y)) : .int(r)
++        case .div:
++            if y == 0 { return .null }
++            return !(x == .min && y == -1) && x % y == 0 ? .int(x / y) : .double(Double(x) / Double(y))
++        case .mod: return y == 0 || (x == .min && y == -1) ? .null : .int(x % y)
++        case .eq: return .bool(x == y)
++        case .ne: return .bool(x != y)
++        case .lt: return .bool(x < y)
++        case .le: return .bool(x <= y)
++        case .gt: return .bool(x > y)
++        case .ge: return .bool(x >= y)
++        case .and: return .int(x != 0 ? y : x)
++        case .or: return .int(x != 0 ? x : y)
++        case .coalesce: return .int(x)
          }
-         if mixed(a, b) { return .double(real(a) * real(b)) }
--        return slow(.mul, a, b)
-+        return converted(a, b) { .double($0 * $1) }
+-        if mixed(a, b) { return .double(real(a) + real(b)) }
+-        return slow(.add, a, b)
      }
  
      @inline(__always)
-@@ -1868,13 +1849,17 @@ enum KMath {
-             let y = real(b)
-             return y != 0 ? .double(real(a) / y) : .null
+-    static func sub(_ a: KS, _ b: KS) -> KS {
+-        let k = KS.pair(a, b)
+-        if k == KS.dd { return .double(a.d - b.d) }
+-        if k == KS.ii {
+-            let (r, o) = a.i.subtractingReportingOverflow(b.i)
+-            return o ? .double(Double(a.i) - Double(b.i)) : .int(r)
++    static func doubles(_ op: BinaryOp, _ x: Double, _ y: Double) -> KS {
++        switch op {
++        case .add: return .double(x + y)
++        case .sub: return .double(x - y)
++        case .mul: return .double(x * y)
++        case .div: return y != 0 ? .double(x / y) : .null
++        case .mod: return y != 0 ? .double(x.truncatingRemainder(dividingBy: y)) : .null
++        case .eq: return .bool(x == y)
++        case .ne: return .bool(x != y)
++        case .lt: return .bool(x < y)
++        case .le: return .bool(!(x > y))
++        case .gt: return .bool(x > y)
++        case .ge: return .bool(!(x < y))
++        case .and: return .double(x != 0 ? y : x)
++        case .or: return .double(x != 0 ? x : y)
++        case .coalesce: return .double(x)
+         }
+-        if mixed(a, b) { return .double(real(a) - real(b)) }
+-        return slow(.sub, a, b)
+-    }
+-
+-    @inline(__always)
+-    static func abs(_ a: KS) -> KS {
+-        if a.tag == KS.tInt, a.i != .min { return .int(Swift.abs(a.i)) }
+-        return a.asDouble.map { .double(Swift.abs($0)) } ?? .null
+     }
+ 
+     @inline(__always)
+-    static func mul(_ a: KS, _ b: KS) -> KS {
++    static func binary(_ op: BinaryOp, _ a: KS, _ b: KS) -> KS {
+         let k = KS.pair(a, b)
+-        if k == KS.dd { return .double(a.d * b.d) }
+-        if k == KS.ii {
+-            let (r, o) = a.i.multipliedReportingOverflow(by: b.i)
+-            return o ? .double(Double(a.i) * Double(b.i)) : .int(r)
++        if k == KS.dd { return doubles(op, a.d, b.d) }
++        if k == KS.ii { return integers(op, a.i, b.i) }
++        let numbers = k == KS.id || k == KS.di
++        switch op {
++        case .and: return a.isTruthy ? b : a
++        case .or: return a.isTruthy ? a : b
++        case .coalesce: return a.tag == KS.tNull ? b : a
++        case .eq: return .bool(equal(a, b))
++        case .ne: return .bool(!equal(a, b))
++        case .lt, .le, .gt, .ge: if numbers { return integers(op, mixedOrder(a, b), 0) }
++        case .add, .sub, .mul, .div, .mod: if numbers { return doubles(op, k == KS.id ? Double(a.i) : a.d, k == KS.id ? b.d : Double(b.i)) }
+         }
+-        if mixed(a, b) { return .double(real(a) * real(b)) }
+-        return slow(.mul, a, b)
++        return converted(op, a, b)
+     }
+ 
+-    @inline(__always)
+-    static func div(_ a: KS, _ b: KS) -> KS {
+-        let k = KS.pair(a, b)
+-        if k == KS.ii {
+-            let x = a.i, y = b.i
+-            if y == 0 { return .null }
+-            if !(x == .min && y == -1), x % y == 0 { return .int(x / y) }
+-            return .double(Double(x) / Double(y))
+-        }
+-        if mixed(a, b) {
+-            let y = real(b)
+-            return y != 0 ? .double(real(a) / y) : .null
++    @inline(never)
++    private static func converted(_ op: BinaryOp, _ a: KS, _ b: KS) -> KS {
++        if let x = a.asDouble, let y = b.asDouble { return doubles(op, x, y) }
++        switch op {
++        case .lt, .le, .gt, .ge: return .bool(false)
++        default: return .null
          }
 -        return slow(.div, a, b)
-+        return converted(a, b) { $1 != 0 ? .double($0 / $1) : .null }
-     }
- 
-     @inline(__always)
-     static func mod(_ a: KS, _ b: KS) -> KS {
+-    }
+-
+-    @inline(__always)
+-    static func mod(_ a: KS, _ b: KS) -> KS {
 -        if KS.pair(a, b) == KS.ii, b.i != 0, !(a.i == .min && b.i == -1) { return .int(a.i % b.i) }
 -        return slow(.mod, a, b)
-+        if KS.pair(a, b) == KS.ii { return b.i == 0 || (a.i == .min && b.i == -1) ? .null : .int(a.i % b.i) }
-+        if mixed(a, b) {
-+            let y = real(b)
-+            return y != 0 ? .double(real(a).truncatingRemainder(dividingBy: y)) : .null
-+        }
-+        return converted(a, b) { $1 != 0 ? .double($0.truncatingRemainder(dividingBy: $1)) : .null }
-     }
- 
-     @inline(__always)
-@@ -1883,7 +1868,7 @@ enum KMath {
-         if k == KS.dd { return .bool(a.d < b.d) }
-         if k == KS.ii { return .bool(a.i < b.i) }
-         if mixed(a, b) { return .bool(mixedOrder(a, b) < 0) }
+-    }
+-
+-    @inline(__always)
+-    static func lt(_ a: KS, _ b: KS) -> KS {
+-        let k = KS.pair(a, b)
+-        if k == KS.dd { return .bool(a.d < b.d) }
+-        if k == KS.ii { return .bool(a.i < b.i) }
+-        if mixed(a, b) { return .bool(mixedOrder(a, b) < 0) }
 -        return slow(.lt, a, b)
-+        return .bool((order(a, b) ?? 0) < 0)
-     }
- 
-     @inline(__always)
-@@ -1892,7 +1877,7 @@ enum KMath {
-         if k == KS.dd { return .bool(!(a.d > b.d)) }
-         if k == KS.ii { return .bool(a.i <= b.i) }
-         if mixed(a, b) { return .bool(mixedOrder(a, b) <= 0) }
+-    }
+-
+-    @inline(__always)
+-    static func le(_ a: KS, _ b: KS) -> KS {
+-        let k = KS.pair(a, b)
+-        if k == KS.dd { return .bool(!(a.d > b.d)) }
+-        if k == KS.ii { return .bool(a.i <= b.i) }
+-        if mixed(a, b) { return .bool(mixedOrder(a, b) <= 0) }
 -        return slow(.le, a, b)
-+        return .bool(order(a, b).map { $0 <= 0 } ?? false)
-     }
- 
-     @inline(__always)
-@@ -1901,7 +1886,7 @@ enum KMath {
-         if k == KS.dd { return .bool(a.d > b.d) }
-         if k == KS.ii { return .bool(a.i > b.i) }
-         if mixed(a, b) { return .bool(mixedOrder(a, b) > 0) }
+-    }
+-
+-    @inline(__always)
+-    static func gt(_ a: KS, _ b: KS) -> KS {
+-        let k = KS.pair(a, b)
+-        if k == KS.dd { return .bool(a.d > b.d) }
+-        if k == KS.ii { return .bool(a.i > b.i) }
+-        if mixed(a, b) { return .bool(mixedOrder(a, b) > 0) }
 -        return slow(.gt, a, b)
-+        return .bool((order(a, b) ?? 0) > 0)
-     }
- 
-     @inline(__always)
-@@ -1910,7 +1895,7 @@ enum KMath {
-         if k == KS.dd { return .bool(!(a.d < b.d)) }
-         if k == KS.ii { return .bool(a.i >= b.i) }
-         if mixed(a, b) { return .bool(mixedOrder(a, b) >= 0) }
+-    }
+-
+-    @inline(__always)
+-    static func ge(_ a: KS, _ b: KS) -> KS {
+-        let k = KS.pair(a, b)
+-        if k == KS.dd { return .bool(!(a.d < b.d)) }
+-        if k == KS.ii { return .bool(a.i >= b.i) }
+-        if mixed(a, b) { return .bool(mixedOrder(a, b) >= 0) }
 -        return slow(.ge, a, b)
-+        return .bool(order(a, b).map { $0 >= 0 } ?? false)
      }
  
      @inline(__always)
-@@ -1921,7 +1906,7 @@ enum KMath {
-         if mixed(a, b) {
-             return a.tag == KS.tInt ? Int(exactly: b.d) == a.i : Int(exactly: a.d) == b.i
-         }
+@@ -1918,35 +1863,9 @@ enum KMath {
+         let k = KS.pair(a, b)
+         if k == KS.ii { return a.i == b.i }
+         if k == KS.dd { return a.d == b.d }
+-        if mixed(a, b) {
+-            return a.tag == KS.tInt ? Int(exactly: b.d) == a.i : Int(exactly: a.d) == b.i
+-        }
 -        return slowEqual(a, b)
+-    }
+-
+-    @inline(__always)
+-    static func binary(_ op: BinaryOp, _ a: KS, _ b: KS) -> KS {
+-        switch op {
+-        case .add: return add(a, b)
+-        case .sub: return sub(a, b)
+-        case .mul: return mul(a, b)
+-        case .div: return div(a, b)
+-        case .mod: return mod(a, b)
+-        case .lt: return lt(a, b)
+-        case .le: return le(a, b)
+-        case .gt: return gt(a, b)
+-        case .ge: return ge(a, b)
+-        case .eq: return .bool(equal(a, b))
+-        case .ne: return .bool(!equal(a, b))
+-        case .and: return a.isTruthy ? b : a
+-        case .or: return a.isTruthy ? a : b
+-        case .coalesce: return a.tag == KS.tNull ? b : a
+-        }
+-    }
+-
+-    @inline(never)
+-    static func slowEqual(_ a: KS, _ b: KS) -> Bool {
+-        VM.equal(a.value, b.value)
++        if k == KS.id { return Int(exactly: b.d) == a.i }
++        if k == KS.di { return Int(exactly: a.d) == b.i }
 +        return a.tag == b.tag && a.bits == b.bits
      }
  
      @inline(__always)
-@@ -1944,11 +1929,6 @@ enum KMath {
-         }
-     }
- 
--    @inline(never)
--    static func slowEqual(_ a: KS, _ b: KS) -> Bool {
--        VM.equal(a.value, b.value)
--    }
--
-     @inline(__always)
-     private static func mixedOrder(_ a: KS, _ b: KS) -> Int {
-         a.tag == KS.tInt ? VM.integerDoubleOrder(a.i, b.d) : -VM.integerDoubleOrder(b.i, a.d)
-@@ -1963,11 +1943,32 @@ enum KMath {
+@@ -1958,16 +1877,37 @@ enum KMath {
+     static func compare(_ a: KS, _ b: KS) -> Int? {
+         let k = KS.pair(a, b)
+         if k == KS.ii { return a.i < b.i ? -1 : (a.i > b.i ? 1 : 0) }
+-        if k != KS.dd, mixed(a, b) { return mixedOrder(a, b) }
++        if k == KS.id || k == KS.di { return mixedOrder(a, b) }
+         guard let x = a.asDouble, let y = b.asDouble else { return nil }
          return x < y ? -1 : (x > y ? 1 : 0)
      }
  
@@ -579,7 +817,7 @@ index a0e48ba4c..73628d19e 100644
          case .not:
              if scalarish(a) { return .s(try pure(.snot, try toScalar(a))) }
 diff --git a/Sources/LoomCore/KernelCondition.swift b/Sources/LoomCore/KernelCondition.swift
-index a400fd92a..74444e2a0 100644
+index a400fd92a..5a270db27 100644
 --- a/Sources/LoomCore/KernelCondition.swift
 +++ b/Sources/LoomCore/KernelCondition.swift
 @@ -17,30 +17,23 @@ struct KCondition {
@@ -615,10 +853,10 @@ index a400fd92a..74444e2a0 100644
 -            case .atMost: return x <= y
 -            case .greater: return x > y
 -            default: return x >= y
-+            case .less: return KMath.lt(x, y).isTruthy
-+            case .atMost: return KMath.le(x, y).isTruthy
-+            case .greater: return KMath.gt(x, y).isTruthy
-+            default: return KMath.ge(x, y).isTruthy
++            case .less: return KMath.binary(.lt, x, y).isTruthy
++            case .atMost: return KMath.binary(.le, x, y).isTruthy
++            case .greater: return KMath.binary(.gt, x, y).isTruthy
++            default: return KMath.binary(.ge, x, y).isTruthy
              }
          }
      }
