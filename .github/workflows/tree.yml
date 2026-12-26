@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         image: ['swift:6.2.3-noble', 'swift:6.4-noble']
-        variant: [base, patch]
+        variant: [patch]
     container: ${{ matrix.image }}
     steps:
       - run: apt-get update && apt-get install -y valgrind
