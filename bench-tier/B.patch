@@ -1,5 +1,5 @@
 diff --git a/Sources/LoomCore/Expr.swift b/Sources/LoomCore/Expr.swift
-index 814a1e06f..b66ce71c3 100644
+index 814a1e06f..ac4a0d565 100644
 --- a/Sources/LoomCore/Expr.swift
 +++ b/Sources/LoomCore/Expr.swift
 @@ -1073,11 +1073,7 @@ public enum VM {
@@ -63,7 +63,7 @@ index 814a1e06f..b66ce71c3 100644
      }
  
      @inline(__always)
-@@ -1593,73 +1570,21 @@ public enum VM {
+@@ -1593,74 +1570,23 @@ public enum VM {
      }
  
      @inline(__always)
@@ -143,11 +143,13 @@ index 814a1e06f..b66ce71c3 100644
 +        case let (.double(x), .double(y)): return KMath.binary(op, .double(x), .double(y)).value
 +        case let (.int(x), .double(y)): return KMath.binary(op, .int(x), .double(y)).value
 +        case let (.double(x), .int(y)): return KMath.binary(op, .double(x), .int(y)).value
-+        default: return mixed(op, a, b)
++        default: break
          }
++        return mixed(op, a, b)
      }
  
-@@ -1669,32 +1594,18 @@ public enum VM {
+     static func mixed(_ op: BinaryOp, _ a: Value, _ b: Value) -> Value {
+@@ -1669,23 +1595,10 @@ public enum VM {
              if case let .string(x) = a { return joined(x, b.text) }
              if case let .string(y) = b { return joined(a.text, y) }
              if case let .list(x) = a, case let .list(y) = b, x.count + y.count <= collectionLimit { return admitted(.list(x + y)) }
@@ -168,31 +170,18 @@ index 814a1e06f..b66ce71c3 100644
 -            }
 -            guard let x = a.asDouble, let y = b.asDouble, y != 0 else { return .null }
 -            return .double(x.truncatingRemainder(dividingBy: y))
-+            return KMath.binary(op, KS(number: a), KS(number: b)).value
-         case .eq: return .bool(equal(a, b))
-         case .ne: return .bool(!equal(a, b))
--        case .lt: return .bool((compare(a, b) ?? 0) < 0)
--        case .le: return .bool(compare(a, b).map { $0 <= 0 } ?? false)
--        case .gt: return .bool((compare(a, b) ?? 0) > 0)
--        case .ge: return .bool(compare(a, b).map { $0 >= 0 } ?? false)
-+        case .lt, .le, .gt, .ge:
-+            guard let order = compare(a, b) else { return .bool(false) }
-+            return KMath.binary(op, .int(order), .int(0)).value
-         case .and: return a.isTruthy ? b : a
-         case .or: return a.isTruthy ? a : b
-         case .coalesce: return a == .null ? b : a
++            fallthrough
 +        case .sub, .mul, .div, .mod:
 +            let x = KS(number: a)
 +            return x.tag == KS.tNull ? .null : KMath.binary(op, x, KS(number: b)).value
-         }
-     }
- 
-@@ -1835,33 +1746,9 @@ public enum VM {
+         case .eq: return .bool(equal(a, b))
+         case .ne: return .bool(!equal(a, b))
+         case .lt: return .bool((compare(a, b) ?? 0) < 0)
+@@ -1835,35 +1748,6 @@ public enum VM {
          return below < 0 ? low : above > 0 ? high : value
      }
  
-+    @inline(never)
-     static func number(_ fn: Builtin, _ a: Value, _ b: Value) -> Value {
+-    static func number(_ fn: Builtin, _ a: Value, _ b: Value) -> Value {
 -        switch fn {
 -        case .abs:
 -            if case let .int(i) = a, i != .min { return .int(Swift.abs(i)) }
@@ -219,10 +208,20 @@ index 814a1e06f..b66ce71c3 100644
 -            return r.isFinite ? .double(r) : .null
 -        default: return .null
 -        }
-+        KMath.number(fn, KS(number: a), KS(number: b)).value
-     }
- 
+-    }
+-
      static func call(_ fn: Builtin, _ args: ValueBuffer, _ env: LoomEnvironment?) -> Value {
+         let a0 = args.first ?? .null
+         let a1 = args.count > 1 ? args[1] : .null
+@@ -1887,7 +1771,7 @@ public enum VM {
+             if args.count == 2 { return greatest(a0, a1) }
+             return (args.count == 1 ? (a0.asList ?? []) : Array(args)).filter { !$0.isNull }.max { (compare($0, $1) ?? 0) < 0 } ?? .null
+         case .abs, .round, .floor, .ceil, .sin, .cos, .tan, .atan2, .sqrt, .pow:
+-            return number(fn, a0, a1)
++            return KMath.number(fn, KS(number: a0), KS(number: a1)).value
+         case .fixed:
+             let digits = Swift.max(0, Swift.min(10, a1.asInt ?? 0))
+             if case let .int(integer) = a0 {
 diff --git a/Sources/LoomCore/FastTree.swift b/Sources/LoomCore/FastTree.swift
 index 82706e6fe..f6563392c 100644
 --- a/Sources/LoomCore/FastTree.swift
@@ -509,18 +508,18 @@ index a0e48ba4c..73628d19e 100644
          case .not:
              if scalarish(a) { return .s(try pure(.snot, try toScalar(a))) }
 diff --git a/Sources/LoomCore/KernelCondition.swift b/Sources/LoomCore/KernelCondition.swift
-index a400fd92a..399442540 100644
+index a400fd92a..74444e2a0 100644
 --- a/Sources/LoomCore/KernelCondition.swift
 +++ b/Sources/LoomCore/KernelCondition.swift
-@@ -15,32 +15,21 @@ struct KCondition {
- 
-         @inline(__always)
+@@ -17,30 +17,23 @@ struct KCondition {
          func orders(_ value: Value, _ key: Value) -> Bool? {
--            switch value {
--            case let .int(x):
+             switch value {
+             case let .int(x):
 -                if case let .int(y) = key { return orders(x, y) }
 -                if case let .double(y) = key { return orders(VM.integerDoubleOrder(x, y), 0) }
--            case let .double(x):
++                if case let .int(y) = key { return numbers(.int(x), .int(y)) }
++                if case let .double(y) = key { return numbers(.int(x), .double(y)) }
+             case let .double(x):
 -                if case let .double(y) = key {
 -                    switch self {
 -                    case .less: return x < y
@@ -530,14 +529,11 @@ index a400fd92a..399442540 100644
 -                    }
 -                }
 -                if case let .int(y) = key { return orders(0, VM.integerDoubleOrder(y, x)) }
--            default: break
-+            switch (value, key) {
-+            case let (.int(x), .int(y)): return numbers(.int(x), .int(y))
-+            case let (.double(x), .double(y)): return numbers(.double(x), .double(y))
-+            case (.int, .double), (.double, .int): return numbers(KS(number: value), KS(number: key))
-+            default: return nil
++                if case let .double(y) = key { return numbers(.double(x), .double(y)) }
++                if case let .int(y) = key { return numbers(.double(x), .int(y)) }
+             default: break
              }
--            return nil
+             return nil
          }
  
          @inline(__always)
