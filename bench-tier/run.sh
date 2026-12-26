@@ -11,7 +11,7 @@ export b=$PWD/.build/release/TierBench v=$1
 one() { ir() { valgrind --tool=callgrind --callgrind-out-file=/dev/null $b $1 $2 $3 2>&1 | awk '/Collected/{print $4}'; }
   info=$($b $1 $2 20000); a=$(ir $1 $2 0); c=$(ir $1 $2 500); echo "TREE $2 $1 $v ir $(( (c - a) / 500 )) $info"; }
 export -f one
-for e in 1 7 10 23 26 29 32; do for t in tree vm kernel; do echo "$t $e"; done; done | xargs -P4 -L1 bash -c 'one $0 $1' | sort -k2n -k3
+for e in $(seq 0 44); do for t in tree vm kernel; do echo "$t $e"; done; done | xargs -P4 -L1 bash -c 'one $0 $1' | sort -k2n -k3
 $b dump > dump.txt; wc -l dump.txt; sha256sum dump.txt
 for e in $(seq 0 83); do echo "op $e"; done | xargs -P4 -L1 bash -c 'one $0 $1' | sort -k2n
 export k=$PWD/.build/release/KernelBench

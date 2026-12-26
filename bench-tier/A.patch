@@ -1,5 +1,5 @@
 diff --git a/Sources/LoomCore/Expr.swift b/Sources/LoomCore/Expr.swift
-index 814a1e06f..dfcae0825 100644
+index 814a1e06f..3a2b59b00 100644
 --- a/Sources/LoomCore/Expr.swift
 +++ b/Sources/LoomCore/Expr.swift
 @@ -1073,11 +1073,7 @@ public enum VM {
@@ -63,15 +63,7 @@ index 814a1e06f..dfcae0825 100644
      }
  
      @inline(__always)
-@@ -1586,115 +1563,49 @@ public enum VM {
-     static func equal(_ a: Value, _ b: Value) -> Bool {
-         if a == b { return true }
-         switch (a, b) {
--        case let (.int(integer), .double(number)), let (.double(number), .int(integer)):
--            return Int(exactly: number) == integer
-+        case (.int, .double), (.double, .int): return KMath.equal(KS(number: a), KS(number: b))
-         default: return false
-         }
+@@ -1593,108 +1570,43 @@ public enum VM {
      }
  
      @inline(__always)
@@ -198,24 +190,7 @@ index 814a1e06f..dfcae0825 100644
          }
      }
  
-@@ -1798,15 +1709,7 @@ public enum VM {
-     static func contains(_ a0: Value, _ a1: Value) -> Value {
-         switch a0 {
-         case let .list(items):
--            if case let .int(target) = a1 {
--                return .bool(items.contains { item in
--                    switch item {
--                    case let .int(value): return value == target
--                    case let .double(value): return Int(exactly: value) == target
--                    default: return false
--                    }
--                })
--            }
-+            if let needle = KS(a1) { return .bool(items.contains { KS($0).map { KMath.equal($0, needle) } ?? false }) }
-             return .bool(items.contains { equal($0, a1) })
-         case let .string(s):
-             return .bool(LoomText.contains(s, a1.text))
-@@ -1835,35 +1738,6 @@ public enum VM {
+@@ -1835,35 +1747,6 @@ public enum VM {
          return below < 0 ? low : above > 0 ? high : value
      }
  
@@ -251,7 +226,7 @@ index 814a1e06f..dfcae0825 100644
      static func call(_ fn: Builtin, _ args: ValueBuffer, _ env: LoomEnvironment?) -> Value {
          let a0 = args.first ?? .null
          let a1 = args.count > 1 ? args[1] : .null
-@@ -1887,7 +1761,7 @@ public enum VM {
+@@ -1887,7 +1770,7 @@ public enum VM {
              if args.count == 2 { return greatest(a0, a1) }
              return (args.count == 1 ? (a0.asList ?? []) : Array(args)).filter { !$0.isNull }.max { (compare($0, $1) ?? 0) < 0 } ?? .null
          case .abs, .round, .floor, .ceil, .sin, .cos, .tan, .atan2, .sqrt, .pow:
