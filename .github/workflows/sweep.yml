@@ -1,0 +1,50 @@
+name: Sweep
+on: push
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix: {side: [patch], part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]}
+    timeout-minutes: 170
+    env: {SHARD: "${{ matrix.part }}/16"}
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: Loom, fetch-depth: 0}
+      - if: matrix.side == 'base'
+        run: git checkout $(cat ci-pages/base) -- rust/runtime rust/render
+        working-directory: Loom
+      - uses: actions/checkout@v4
+        with:
+          repository: TelegramMessenger/telegram-macos
+          ref: loom
+          path: app
+          submodules: false
+          sparse-checkout: |
+            packages
+            Telegram-Mac/en.lproj
+            Resources
+      - run: sudo apt-get update -q && sudo apt-get install -yq imagemagick libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb
+      - run: rustup update stable --no-self-update; swift --version
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            out/rust
+            out/swift
+            out/native
+            Loom/Devkit/gpui/target
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: pages-linux-${{ matrix.side }}-${{ github.sha }}
+          restore-keys: pages-linux-
+      - run: python3 ci-pages/linux_patch.py && bash ci-pages/linux.sh
+        working-directory: Loom
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sweep-${{ matrix.part }}
+          path: |
+            out/pixels.jsonl
+            out/proof/all/results.jsonl
