@@ -1,0 +1,31 @@
+name: Leaving speed
+on: push
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix: {os: [ubuntu-latest, windows-latest, macos-latest]}
+    defaults:
+      run: {shell: bash, working-directory: rust}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update && rustc --version
+      - run: cargo test --release --no-fail-fast --locked -p loom-runtime -p loom-render
+  speed:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: |
+          set -euo pipefail
+          rustup update stable --no-self-update
+          for side in patch base; do
+            if [ $side = base ]; then git checkout $(cat ci-pages/base) -- rust/runtime rust/render; fi
+            cp ci-pages/leaving_speed.rs rust/render/tests/leaving_speed.rs
+            (cd rust && cargo test --release --locked -p loom-render --test leaving_speed --no-run --message-format=json | jq -r 'select(.executable != null and .target.name == "leaving_speed") | .executable' | tail -1 > /tmp/$side.path)
+            cp "$(cat /tmp/$side.path)" /tmp/$side
+          done
+          for i in 1 2 3 4 5; do for side in base patch; do /tmp/$side --test-threads=1 --nocapture | grep SPEED | sed "s/^/$side /"; done; done
