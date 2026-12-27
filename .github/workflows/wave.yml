@@ -1,0 +1,30 @@
+name: Wave tests
+on: push
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix: {os: [ubuntu-latest, windows-latest, macos-latest]}
+    defaults:
+      run: {shell: bash, working-directory: rust}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update && rustc --version
+      - run: cargo test --release --no-fail-fast --locked -p loom-runtime -p loom-render
+  gpui:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix: {side: [base, patch]}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - if: matrix.side == 'base'
+        run: git checkout $(cat ci-pages/base) -- rust/runtime rust/render
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb
+      - run: rustup update stable --no-self-update
+      - run: xvfb-run -a cargo test --release --locked --lib --features capture
+        working-directory: Devkit/gpui
