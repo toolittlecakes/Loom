@@ -1,0 +1,1276 @@
+use super::effects::Effects;
+use super::keyframes::{Channel, Keyframes, Playing, Settling};
+use super::letters::{Moment, ShownLetters, Timeline};
+use super::theme::{Ink, Rgba, Theme};
+use super::update::{Updates, is_near};
+use crate::hashing::Map;
+use crate::layout::page::PageLayout;
+use crate::layout::tree::{Kind, NIL, bit};
+use crate::model::Frame;
+use loom_motion::Curve;
+use loom_motion::transforms::Matrix;
+use std::sync::Arc;
+
+pub(crate) const FRAME: f64 = 1.0 / 60.0;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Motions {
+    pub duration: f64,
+    pub curve: Option<Curve>,
+    pub color: Option<Curve>,
+    pub keyframes: Option<Arc<Keyframes>>,
+    pub has_own_text: bool,
+    pub scrub: Option<f64>,
+}
+
+impl Motions {
+    pub(crate) fn moves(&self) -> Option<Curve> {
+        let plain = || Curve::named("default", self.duration, 0.0);
+        (self.duration > 0.0).then(|| self.curve.unwrap_or_else(plain))
+    }
+}
+
+fn blend(from: f64, to: f64, by: f64) -> f64 {
+    from + (to - from) * by
+}
+
+pub(crate) fn nearest_turn(angle: f64) -> f64 {
+    let rest = angle % 360.0;
+    let half = rest.abs() * 2.0;
+    let is_odd = (angle / 360.0).trunc() % 2.0 != 0.0;
+    if half > 360.0 || half == 360.0 && is_odd { rest - 360.0_f64.copysign(rest) } else { rest }
+}
+
+pub(crate) trait Blended: Copy + PartialEq {
+    fn blended(self, to: Self, by: f64) -> Self;
+}
+
+impl Blended for f64 {
+    fn blended(self, to: Self, by: f64) -> Self {
+        blend(self, to, by)
+    }
+}
+
+impl<const N: usize> Blended for [f64; N] {
+    fn blended(self, to: Self, by: f64) -> Self {
+        std::array::from_fn(|at| blend(self[at], to[at], by))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Lengths<const N: usize>([f64; N]);
+
+impl<const N: usize> Blended for Lengths<N> {
+    fn blended(self, to: Self, by: f64) -> Self {
+        Self(self.0.blended(to.0, by).map(|length| length.max(0.0)))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Radii {
+    pub values: [f64; 4],
+    pub smooth: bool,
+}
+
+impl Blended for Radii {
+    fn blended(self, to: Self, by: f64) -> Self {
+        Self { values: Lengths(self.values).blended(Lengths(to.values), by).0, smooth: false }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Turn {
+    pub scale: [f64; 2],
+    pub angle: f64,
+    pub offset: [f64; 2],
+}
+
+impl Turn {
+    pub const STILL: Self = Self { scale: [1.0; 2], angle: 0.0, offset: [0.0; 2] };
+}
+
+impl Blended for Turn {
+    fn blended(self, to: Self, by: f64) -> Self {
+        Self {
+            scale: self.scale.blended(to.scale, by),
+            angle: self.angle + nearest_turn(to.angle - self.angle) * by,
+            offset: self.offset.blended(to.offset, by),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Tone {
+    pub ink: Ink,
+    pub color: Option<Rgba>,
+    pub has_state: bool,
+}
+
+impl Tone {
+    pub const NONE: Self = Self { ink: Ink::NONE, color: None, has_state: false };
+}
+
+impl PartialEq for Tone {
+    fn eq(&self, other: &Self) -> bool {
+        self.ink == other.ink
+    }
+}
+
+impl Blended for Tone {
+    fn blended(self, to: Self, by: f64) -> Self {
+        let hidden = |color: Rgba| [color[0], color[1], color[2], 0.0];
+        let Some(mut from) = self.color.or(to.color.map(hidden)) else { return to };
+        let Some(mut end) = to.color.or(self.color.map(hidden)) else { return to };
+        if from[3] == 0.0 {
+            from = hidden(end);
+        }
+        if end[3] == 0.0 {
+            end = hidden(from);
+        }
+        Self { ink: to.ink, color: Some(from.blended(end, by.clamp(0.0, 1.0))), has_state: to.has_state }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShownShadow {
+    pub ink: Ink,
+    pub opacity: f64,
+    pub radius: f64,
+    pub offset: [f64; 2],
+    pub follows_content: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shown {
+    pub frame: Frame,
+    pub opacity: f64,
+    pub turn: Turn,
+    pub radii: [f64; 4],
+    pub smooth_corners: bool,
+    pub fill: Tone,
+    pub border: f64,
+    pub edge: Tone,
+    pub shadow: Option<ShownShadow>,
+    pub blur: Option<f64>,
+    pub trim: Option<[f64; 2]>,
+    pub line_width: Option<f64>,
+    pub phase: Option<f64>,
+    pub shadow_opacity: Option<f64>,
+    pub window: Option<super::rect_mask::Window>,
+}
+
+impl Shown {
+    pub(super) fn corners(self) -> Radii {
+        Radii { values: self.radii, smooth: self.smooth_corners }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Pace {
+    curve: Curve,
+    start: f64,
+}
+
+impl Pace {
+    fn new(mut curve: Curve, start: f64) -> Self {
+        let playing = curve.playing_duration();
+        if playing < f64::from(f32::MAX) {
+            curve.duration = playing;
+        }
+        Self { curve, start }
+    }
+
+    fn move_on(&mut self, by: f64) {
+        self.start -= by;
+    }
+
+    fn is_over(&self, now: f64, tail: f64) -> bool {
+        now - self.start >= self.curve.delay + self.curve.duration + tail
+    }
+
+    fn progress(&self, now: f64) -> f64 {
+        self.curve.progress(now - self.start)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Track<T> {
+    target: T,
+    start: Option<(T, Pace)>,
+}
+
+impl<T: Blended> Track<T> {
+    pub fn new(target: T) -> Self {
+        Self { target, start: None }
+    }
+
+    pub fn value(&self, now: f64) -> T {
+        let Some((from, pace)) = &self.start else { return self.target };
+        from.blended(self.target, pace.progress(now))
+    }
+
+    pub fn aim(&mut self, target: T, pace: Option<Pace>, keeps: bool, now: f64) -> T {
+        self.aim_after(target, pace, keeps, now, 0.0)
+    }
+
+    pub fn aim_after(
+        &mut self,
+        target: T,
+        pace: Option<Pace>,
+        keeps: bool,
+        now: f64,
+        tail: f64,
+    ) -> T {
+        if self.start.is_some_and(|(_, pace)| pace.is_over(now, tail)) {
+            self.start = None;
+        }
+        if target != self.target {
+            let kept = if keeps { self.start } else { None };
+            self.start = pace.map(|pace| (self.value(now), pace)).or(kept);
+        }
+        self.target = target;
+        self.value(now)
+    }
+
+    pub fn runs(&self) -> bool {
+        self.start.is_some()
+    }
+
+    pub fn move_on(&mut self, by: f64) {
+        if let Some((_, pace)) = &mut self.start {
+            pace.move_on(by);
+        }
+    }
+
+    pub fn settle(&mut self, now: f64) -> bool {
+        self.aim(self.target, None, true, now);
+        self.runs()
+    }
+}
+
+#[derive(Clone)]
+pub struct ExitColor {
+    track: Track<Tone>,
+    initial: f64,
+}
+
+impl ExitColor {
+    pub(super) fn capture(track: Track<Tone>, drawn: Rgba, time: f64) -> Option<Self> {
+        let color = track.value(time).color?;
+        let initial = (color[3] * 255.0).round() / 255.0;
+        (color == drawn && initial > 0.0).then_some(Self { track, initial })
+    }
+
+    pub fn at(&self, time: f64, alpha: f64) -> Rgba {
+        let [red, green, blue, now] = self.track.value(time).color.unwrap_or_default();
+        [red, green, blue, now / self.initial * alpha]
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct MovingShadow {
+    plan: Option<ShownShadow>,
+    opacity: Track<f64>,
+    radius: Track<f64>,
+    offset: Track<[f64; 2]>,
+}
+
+impl MovingShadow {
+    fn new(plan: Option<ShownShadow>) -> Self {
+        Self {
+            plan,
+            opacity: Track::new(plan.map_or(0.0, |plan| plan.opacity)),
+            radius: Track::new(plan.map_or(0.0, |plan| plan.radius)),
+            offset: Track::new(plan.map_or([0.0; 2], |plan| plan.offset)),
+        }
+    }
+
+    fn runs(&self) -> bool {
+        self.opacity.runs() || self.radius.runs() || self.offset.runs()
+    }
+
+    fn move_on(&mut self, by: f64) {
+        self.opacity.move_on(by);
+        self.radius.move_on(by);
+        self.offset.move_on(by);
+    }
+
+    fn value(&self, now: f64) -> Option<ShownShadow> {
+        let mut shown = self.plan?;
+        shown.offset = self.offset.value(now);
+        shown.radius = self.radius.value(now).max(0.0);
+        shown.opacity = f64::from((self.opacity.value(now) as f32).clamp(0.0, 1.0));
+        Some(shown)
+    }
+
+    fn aim(
+        &mut self,
+        next: Option<ShownShadow>,
+        dress: Option<Pace>,
+        fading: Option<Pace>,
+        keeps: bool,
+        now: f64,
+        tail: f64,
+    ) -> Option<ShownShadow> {
+        if self.plan.is_none() && next.is_none() {
+            return None;
+        }
+        let strength =
+            self.opacity
+                .aim_after(next.map_or(0.0, |next| next.opacity), fading, keeps, now, tail);
+        let kept = if self.opacity.runs() { self.plan } else { None };
+        let Some(mut shown) = next.or(kept) else {
+            *self = Self::new(None);
+            return None;
+        };
+        let glide = self.plan.and(dress);
+        self.plan = Some(shown);
+        shown.offset = self.offset.aim_after(shown.offset, glide, keeps, now, tail);
+        shown.radius = self.radius.aim_after(shown.radius, glide, keeps, now, tail).max(0.0);
+        shown.opacity = f64::from((strength as f32).clamp(0.0, 1.0));
+        Some(shown)
+    }
+}
+
+#[path = "path_motion.rs"]
+pub(super) mod path_motion;
+
+pub(crate) struct Motion {
+    keyed_path: Option<Arc<str>>,
+    mask_progress: Option<f64>,
+    moves_mask: bool,
+    keyed_matrix: Option<Box<Matrix>>,
+    letters: Option<Box<ShownLetters>>,
+    path: Option<Box<path_motion::Outline>>,
+    paint: u32,
+    pub lent: bool,
+    shown: Option<Shown>,
+    center: Track<[f64; 2]>,
+    size: Track<Lengths<2>>,
+    opacity: Track<f64>,
+    turn: Track<Turn>,
+    radii: Track<Radii>,
+    fill: Track<Tone>,
+    border: Track<f64>,
+    edge: Track<Tone>,
+    blur: Track<f64>,
+    trim: Track<[f64; 2]>,
+    shadow: MovingShadow,
+    playing: Option<Playing>,
+    settling: Option<Settling>,
+    settled: bool,
+    pub(super) followed: Option<(Arc<super::Effects>, Arc<super::Effects>)>,
+}
+
+const WHOLE: [f64; 2] = [0.0, 1.0];
+
+impl Track<[f64; 2]> {
+    fn carry(&mut self, to: [f64; 2]) {
+        if let Some((from, _)) = &mut self.start {
+            for axis in 0..2 {
+                from[axis] += to[axis] - self.target[axis];
+            }
+        }
+        self.target = to;
+    }
+}
+
+impl Motion {
+    fn origin(&self) -> [f64; 2] {
+        let ([x, y], Lengths([width, height])) = (self.center.target, self.size.target);
+        [x - width / 2.0, y - height / 2.0]
+    }
+
+    pub fn new(shown: &Shown, traits: &Traits<'_>) -> Self {
+        let Frame { x, y, width, height } = shown.frame;
+        Self {
+            keyed_path: None,
+            mask_progress: None,
+            moves_mask: false,
+            followed: None,
+            keyed_matrix: None,
+            letters: None,
+            path: traits.path.map(path_motion::Outline::new),
+            paint: 0,
+            lent: false,
+            shown: None,
+            center: Track::new([x + width / 2.0, y + height / 2.0]),
+            size: Track::new(Lengths([width, height])),
+            opacity: Track::new(shown.opacity),
+            turn: Track::new(shown.turn),
+            radii: Track::new(shown.corners()),
+            fill: Track::new(shown.fill),
+            border: Track::new(shown.border),
+            edge: Track::new(shown.edge),
+            blur: Track::new(traits.blur),
+            trim: Track::new(traits.trim),
+            shadow: MovingShadow::new(shown.shadow),
+            playing: None,
+            settling: None,
+            settled: false,
+        }
+    }
+
+    pub fn stamp(&mut self, paint: u32) -> bool {
+        std::mem::replace(&mut self.paint, paint) != paint
+    }
+
+    fn repeating(&self) -> Option<&Arc<Keyframes>> {
+        let keys = &self.playing.as_ref()?.source;
+        keys.repeats().then_some(keys)
+    }
+
+    pub(super) fn has_running_tracks(&self) -> bool {
+        self.runs() || self.settling.is_some()
+    }
+
+    pub(super) fn playing(&self) -> Option<&Playing> {
+        self.playing.as_ref()
+    }
+
+    pub(super) fn only_repeats(&self) -> bool {
+        self.repeating().is_some() && !self.runs() && self.settling.is_none()
+    }
+
+    pub fn rests_at(&self, model: &Shown, traits: &Traits<'_>) -> bool {
+        let Frame { x, y, width, height } = model.frame;
+        !(self.runs() || self.settling.is_some())
+            && self.center.target == [x + width / 2.0, y + height / 2.0]
+            && self.size.target == Lengths([width, height])
+            && self.opacity.target == model.opacity
+            && self.turn.target == model.turn
+            && self.radii.target == model.corners()
+            && (self.fill.target, self.fill.target.color) == (model.fill, model.fill.color)
+            && self.border.target == model.border
+            && (self.edge.target, self.edge.target.color) == (model.edge, model.edge.color)
+            && self.blur.target == traits.blur
+            && self.trim.target == traits.trim
+            && self.shadow.plan == model.shadow
+    }
+
+    fn runs(&self) -> bool {
+        self.center.runs()
+            || self.size.runs()
+            || self.opacity.runs()
+            || self.turn.runs()
+            || self.radii.runs()
+            || self.fill.runs()
+            || self.border.runs()
+            || self.edge.runs()
+            || self.blur.runs()
+            || self.path.as_ref().is_some_and(|path| path.running())
+            || self.trim.runs()
+            || self.shadow.runs()
+    }
+
+    fn move_on(&mut self, by: f64) {
+        self.center.move_on(by);
+        self.size.move_on(by);
+        self.opacity.move_on(by);
+        self.turn.move_on(by);
+        self.radii.move_on(by);
+        self.fill.move_on(by);
+        self.border.move_on(by);
+        self.edge.move_on(by);
+        self.blur.move_on(by);
+        self.trim.move_on(by);
+        self.shadow.move_on(by);
+        if let Some(path) = &mut self.path {
+            path.move_on(by);
+        }
+        if let Some(playing) = &mut self.playing {
+            playing.move_on(by);
+        }
+        if let Some(settling) = &mut self.settling {
+            settling.since -= by;
+        }
+    }
+
+    pub(super) fn follow(&mut self, base: &Arc<super::Effects>, shown: &Shown) -> Arc<super::Effects> {
+        if let Some((known, own)) = &mut self.followed
+            && Arc::ptr_eq(known, base)
+            && let Some(effects) = Arc::get_mut(own)
+        {
+            effects.follow(base, shown);
+            return Arc::clone(own);
+        }
+        let own = base.following(shown);
+        self.followed = Some((Arc::clone(base), Arc::clone(&own)));
+        own
+    }
+
+    fn look(&self, model: &Shown, now: f64) -> Shown {
+        let mut shown = *model;
+        if self.size.runs() || self.center.runs() {
+            let [width, height] = self.size.value(now).0;
+            let center = self.center.value(now);
+            shown.frame = Frame { x: center[0] - width / 2.0, y: center[1] - height / 2.0, width, height };
+        }
+        shown.opacity = self.opacity.value(now).clamp(0.0, 1.0);
+        shown.turn = self.turn.value(now);
+        let Radii { values, smooth } = self.radii.value(now);
+        (shown.radii, shown.smooth_corners) = (values, smooth);
+        shown.fill = self.fill.value(now);
+        shown.border = self.border.value(now).max(0.0);
+        shown.edge = self.edge.value(now);
+        if self.blur.runs() {
+            shown.blur = Some(self.blur.value(now).max(0.0));
+        }
+        shown.shadow = self.shadow.value(now);
+        if self.trim.runs() {
+            shown.trim = Some(self.trim.value(now));
+        }
+        shown
+    }
+
+    fn aim(&mut self, model: &Shown, traits: &Traits<'_>, by: &Paces, now: f64, tail: f64) -> Shown {
+        let Paces { slide, dress: move_by, tint: color_by, fill: fill_by, keeps } = *by;
+        if slide.is_none() && move_by.is_none() && color_by.is_none() && fill_by.is_none() && !self.runs() {
+            let Frame { x, y, width, height } = model.frame;
+            self.size.target = Lengths([width, height]);
+            self.center.target = [x + width / 2.0, y + height / 2.0];
+            self.opacity.target = model.opacity;
+            self.turn.target = model.turn;
+            self.radii.target = model.corners();
+            self.fill.target = model.fill;
+            self.border.target = model.border;
+            self.edge.target = model.edge;
+            self.blur.target = traits.blur;
+            self.trim.target = traits.trim;
+            if self.shadow.plan != model.shadow {
+                self.shadow = MovingShadow::new(model.shadow);
+            }
+            let mut shown = *model;
+            shown.opacity = model.opacity.clamp(0.0, 1.0);
+            shown.border = model.border.max(0.0);
+            shown.shadow = model.shadow.map(|mut s| {
+                s.radius = s.radius.max(0.0);
+                s.opacity = f64::from((s.opacity as f32).clamp(0.0, 1.0));
+                s
+            });
+            shown.trim = None;
+            return shown;
+        }
+        let mut shown = *model;
+        let Frame { x, y, width, height } = model.frame;
+        let size = self.size.aim_after(Lengths([width, height]), slide, keeps, now, tail).0;
+        let center = self.center.aim_after([x + width / 2.0, y + height / 2.0], slide, keeps, now, tail);
+        if self.size.runs() || self.center.runs() {
+            let [width, height] = size;
+            shown.frame = Frame { x: center[0] - width / 2.0, y: center[1] - height / 2.0, width, height };
+        }
+        shown.opacity = self.opacity.aim_after(model.opacity, move_by, keeps, now, tail).clamp(0.0, 1.0);
+        shown.turn = self.turn.aim_after(model.turn, move_by, keeps, now, tail);
+        let Radii { values, smooth } = self.radii.aim_after(model.corners(), move_by, keeps, now, tail);
+        (shown.radii, shown.smooth_corners) = (values, smooth);
+        shown.fill = self.fill.aim_after(model.fill, fill_by, keeps, now, tail);
+        shown.border = self.border.aim_after(model.border, move_by, keeps, now, tail).max(0.0);
+        shown.edge = self.edge.aim_after(model.edge, color_by, keeps, now, tail);
+        let blur = self.blur.aim_after(traits.blur, move_by, keeps, now, tail);
+        if self.blur.runs() {
+            shown.blur = Some(blur.max(0.0));
+        }
+        shown.shadow = self.shadow.aim(model.shadow, move_by, color_by, keeps, now, tail);
+        let trim = self.trim.aim_after(traits.trim, move_by, keeps, now, tail);
+        shown.trim = self.trim.runs().then_some(trim);
+        shown
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Stage {
+    pub time: f64,
+    pub media_offset: f64,
+    pub reduces_motion: bool,
+    pub is_tracking: bool,
+    pub active: bool,
+}
+
+impl Stage {
+    pub fn at(time: f64) -> Self {
+        Self { time, media_offset: 0.0, reduces_motion: false, is_tracking: false, active: true }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Paces {
+    slide: Option<Pace>,
+    dress: Option<Pace>,
+    tint: Option<Pace>,
+    fill: Option<Pace>,
+    keeps: bool,
+}
+
+impl Paces {
+    pub fn of(curve: Option<Curve>, now: f64) -> Option<Pace> {
+        curve.map(|curve| Pace::new(curve, now))
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Movers {
+    pub motions: Map<u32, Box<Motion>>,
+    pub paint: u32,
+    pub(super) painted: usize,
+    size: [f64; 2],
+    pub is_still: bool,
+    pub is_settled: bool,
+    pub lending: bool,
+    pub time: Option<f64>,
+    pub media_offset: f64,
+    lettered: bool,
+    pub lag: f64,
+    pub tail: f64,
+    pub is_calm: bool,
+    pub updates: Updates,
+    pub naps: super::Naps,
+}
+
+impl Movers {
+    pub fn loops(&self) -> Option<f64> {
+        self.time.filter(|_| !self.is_calm)
+    }
+
+    pub fn move_on(&mut self, by: f64, mut moves: impl FnMut(u32) -> bool) {
+        for (&e, motion) in &mut self.motions {
+            if moves(e) {
+                motion.move_on(by);
+            }
+        }
+        self.updates.move_on(by, moves);
+    }
+
+    pub fn begin(&mut self, size: [f64; 2], effects: &super::EffectTable, mut dropped: impl FnMut(u32)) {
+        if self.painted < self.motions.len() {
+            let paint = self.paint;
+            self.motions.retain(|&e, motion| {
+                let stays = motion.paint == paint || motion.repeating().is_some_and(|keys| {
+                    effects.get(&e).and_then(|fx| fx.motions.as_ref()?.keyframes.as_ref()) == Some(keys)
+                });
+                if !stays && motion.lent {
+                    dropped(e);
+                }
+                stays
+            });
+        }
+        self.updates.begin();
+        if self.lending {
+            self.lending = !self.updates.left.is_empty() || self.motions.values().any(|motion| motion.lent);
+        }
+        self.painted = 0;
+        self.lettered = false;
+        self.paint = self.paint.wrapping_add(1);
+        self.is_still = size != self.size;
+        self.is_settled = !self.lending && self.updates.is_quiet();
+        self.size = size;
+    }
+
+    pub fn keyed_path(&self, e: u32) -> Option<&Arc<str>> {
+        self.motions.get(&e).filter(|m| m.paint == self.paint)?.keyed_path.as_ref()
+    }
+
+    pub fn apply_mask(&self, e: u32, mask: &mut super::MaskOperand) {
+        let super::MaskOperand::Path { data, stroke, trim, .. } = mask else { return };
+        let Some(motion) = self.motions.get(&e).filter(|m| m.paint == self.paint) else { return };
+        if let Some(path) = &motion.keyed_path {
+            *data = path.clone();
+        }
+        if let (Some(playing), Some(u)) = (&motion.playing, motion.mask_progress) {
+            *trim = Some([
+                playing.value(Channel::StrokeStart, u).unwrap_or(0.),
+                playing.value(Channel::StrokeEnd, u).unwrap_or(1.),
+            ]);
+            if let Some(width) = playing.value(Channel::LineWidth, u) {
+                *stroke = width.max(0.);
+            }
+        }
+    }
+
+    pub fn keyed_matrix(&self, e: u32) -> Option<&Matrix> {
+        self.motions.get(&e).filter(|m| m.paint == self.paint)?.keyed_matrix.as_deref()
+    }
+
+    pub fn letters(&self, e: u32) -> Option<&ShownLetters> {
+        if !self.lettered {
+            return None;
+        }
+        self.motions.get(&e).filter(|m| m.paint == self.paint)?.letters.as_deref()
+    }
+
+    pub fn shown_path(&self, e: u32) -> Option<&Arc<str>> {
+        self.motions.get(&e).filter(|m| m.paint == self.paint)?.path.as_ref()?.shown.as_ref()
+    }
+
+    pub(super) fn channel_track(&self, e: u32, channel: Channel) -> Option<Playing> {
+        let motion = self.motions.get(&e).filter(|motion| motion.paint == self.paint)?;
+        let playing = motion.playing.as_ref()?;
+        playing.has(|c| c == channel).then(|| playing.clone())
+    }
+
+    pub(super) fn moving_center(&self, e: u32) -> Option<Track<[f64; 2]>> {
+        let motion = self.motions.get(&e).filter(|motion| motion.paint == self.paint)?;
+        motion.center.runs().then_some(motion.center)
+    }
+
+    pub(super) fn exit_geometry(&self, e: u32, traits: &Traits<'_>) -> Option<ExitGeometry> {
+        let motion = self.motions.get(&e).filter(|motion| motion.paint == self.paint)?;
+        let straight = |turn: Turn| turn.angle == 0. && turn.scale.into_iter().all(|v| v.is_finite() && v > 0.);
+        if self.lag != 0. || self.tail != 0. || motion.settling.is_some()
+            || !straight(motion.turn.target) || motion.turn.start.is_some_and(|(turn, _)| !straight(turn))
+        {
+            return None;
+        }
+        let playing = motion.playing.as_ref();
+        if playing.is_some_and(|track| {
+            track.source.is_sampled || track.source.follows_timeline() || track.source.turns()
+                || track.has(|channel| matches!(channel, Channel::Rotation | Channel::Width | Channel::Height))
+        }) {
+            return None;
+        }
+        let keyed = playing.is_some_and(|track| track.has(|channel| {
+            matches!(channel, Channel::X | Channel::Y | Channel::ScaleX | Channel::ScaleY)
+        }));
+        (keyed || motion.size.runs() || motion.center.runs() || motion.turn.runs()).then(|| ExitGeometry {
+            center: motion.center,
+            size: motion.size,
+            turn: motion.turn,
+            playing: playing.cloned(),
+            flips: traits.flips,
+            mirrored: traits.is_mirrored,
+        })
+    }
+
+    pub(super) fn fill_track(&self, e: u32) -> Option<Track<Tone>> {
+        let motion = self.motions.get(&e).filter(|motion| motion.paint == self.paint)?;
+        motion.fill.runs().then_some(motion.fill)
+    }
+
+    pub fn shown(&self, e: u32) -> Option<Shown> {
+        self.motions.get(&e).filter(|motion| motion.paint == self.paint)?.shown
+    }
+
+    pub fn add(&mut self, e: u32, mut motion: Motion) {
+        motion.paint = self.paint;
+        if self.motions.insert(e, Box::new(motion)).is_none_or(|old| old.paint != self.paint) {
+            self.painted += 1;
+        }
+    }
+
+    pub fn covers(&self, e: u32) -> bool {
+        self.lending && (self.motions.contains_key(&e) || self.updates.left.contains_key(&e))
+    }
+
+    pub fn forget(&mut self, e: u32) {
+        self.updates.forget(e);
+        self.drop(e);
+    }
+
+    fn drop(&mut self, e: u32) {
+        if !self.motions.is_empty()
+            && self.motions.remove(&e).is_some_and(|motion| motion.paint == self.paint)
+        {
+            self.painted -= 1;
+        }
+    }
+}
+
+pub(super) struct ExitGeometry {
+    center: Track<[f64; 2]>,
+    size: Track<Lengths<2>>,
+    turn: Track<Turn>,
+    playing: Option<Playing>,
+    flips: bool,
+    mirrored: bool,
+}
+
+impl ExitGeometry {
+    pub fn at(&self, time: f64) -> (Frame, Turn) {
+        let [x, y] = self.center.value(time);
+        let [width, height] = self.size.value(time).0;
+        let frame = Frame { x: x - width / 2.0, y: y - height / 2.0, width, height };
+        let mut turn = self.turn.value(time);
+        if let Some(track) = &self.playing
+            && let Some(progress) = track.progress(time)
+        {
+            keyframe_turn(&mut turn, |channel| track.value(channel, progress), self.flips, self.mirrored);
+        }
+        (frame, turn)
+    }
+}
+
+pub(crate) struct Traits<'a> {
+    path: Option<&'a Arc<str>>,
+    pub is_shape: bool,
+    pub is_path: bool,
+    pub is_svg: bool,
+    pub is_line: bool,
+    pub has_dash: bool,
+    pub is_mirrored: bool,
+    pub flips: bool,
+    pub anchor: [f64; 2],
+    pub moves_anchor: bool,
+    pub blur: f64,
+    pub trim: [f64; 2],
+}
+
+impl Traits<'_> {
+    fn sees(&self, channel: Channel, has_shadow: bool) -> bool {
+        match channel {
+            Channel::ShadowOpacity => has_shadow,
+            Channel::DashPhase => self.is_line && self.has_dash,
+            channel if channel.is_line() => self.is_line,
+            _ => true,
+        }
+    }
+}
+
+fn held(origin: f64, length: f64, shown: Option<f64>, anchor: f64, moves_anchor: bool) -> (f64, f64) {
+    let Some(shown) = shown else { return (origin, length) };
+    let shown = shown.max(0.0);
+    let shift = if moves_anchor { (shown - length) * anchor } else { 0.0 };
+    (origin + (length - shown) * anchor + shift, shown)
+}
+
+fn keyframe_turn(turn: &mut Turn, sample: impl Fn(Channel) -> Option<f64>, flips: bool, mirrored: bool) {
+    if let Some(angle) = sample(Channel::Rotation) {
+        turn.angle = angle;
+    }
+    let scale = sample(Channel::Scale);
+    if let Some(across) = sample(Channel::ScaleX).or(scale) {
+        turn.scale[0] = if flips { -across } else { across };
+    }
+    if let Some(down) = sample(Channel::ScaleY).or(scale) {
+        turn.scale[1] = down;
+    }
+    if let Some(across) = sample(Channel::X) {
+        turn.offset[0] = if mirrored { -across } else { across };
+    }
+    if let Some(down) = sample(Channel::Y) {
+        turn.offset[1] = down;
+    }
+}
+
+pub(super) fn play_sample(
+    playing: &Playing,
+    traits: &Traits<'_>,
+    shown: &mut Shown,
+    theme: &Theme,
+    blur_limit: f64,
+    progress: f64,
+) -> bool {
+    play(playing, traits, shown, theme, blur_limit, progress)
+}
+
+fn play(playing: &Playing, traits: &Traits<'_>, shown: &mut Shown, theme: &Theme, blur_limit: f64, progress: f64) -> bool {
+    let has_shadow = shown.shadow.is_some();
+    let is_sampled = playing.source.is_sampled;
+    let has_colors = playing.has_colors(traits.is_shape);
+    let mut dash_phase = None;
+    let mut shadow_opacity = None;
+    let mut stroke_start = None;
+    let mut stroke_end = None;
+    let mut scale = None;
+    let mut scale_x = None;
+    let mut scale_y = None;
+    let mut width = None;
+    let mut height = None;
+    let mut line_width = None;
+    let mut blur = None;
+    let mut rotation = None;
+    let mut offset_x = None;
+    let mut offset_y = None;
+    let mut radius = None;
+    let mut opacity = None;
+    let seen_any = playing.visit_values(
+        progress,
+        |channel| {
+            !(is_sampled && matches!(channel, Channel::Opacity | Channel::X | Channel::Y))
+                && traits.sees(channel, has_shadow)
+        },
+        |channel, value| match channel {
+            Channel::LineWidth => line_width = Some(value),
+            Channel::DashPhase => dash_phase = Some(value),
+            Channel::StrokeStart => stroke_start = Some(value),
+            Channel::StrokeEnd => stroke_end = Some(value),
+            Channel::Blur => blur = Some(value),
+            Channel::ShadowOpacity => shadow_opacity = Some(value),
+            Channel::Rotation => rotation = Some(value),
+            Channel::Scale => scale = Some(value),
+            Channel::ScaleX => scale_x = Some(value),
+            Channel::ScaleY => scale_y = Some(value),
+            Channel::X => offset_x = Some(value),
+            Channel::Y => offset_y = Some(value),
+            Channel::Width => width = Some(value),
+            Channel::Height => height = Some(value),
+            Channel::CornerRadius => radius = Some(value),
+            Channel::Opacity => opacity = Some(value),
+        },
+    );
+    if shown.window.is_none() && !has_colors && !playing.source.turns() && !seen_any {
+        return false;
+    }
+    if traits.is_line {
+        if let Some(value) = line_width {
+            if traits.is_path {
+                shown.border = value.max(0.0);
+            } else {
+                shown.line_width = Some(value.max(0.0));
+            }
+        }
+        shown.phase = dash_phase;
+        if stroke_start.is_some() || stroke_end.is_some() {
+            let base = if traits.is_path || traits.is_svg { traits.trim } else { WHOLE };
+            let [from, to] = shown.trim.unwrap_or(base);
+            shown.trim = Some([stroke_start.unwrap_or(from), stroke_end.unwrap_or(to)]);
+        }
+    }
+    if let Some(value) = blur {
+        shown.blur = Some(value.clamp(0.0, blur_limit));
+    }
+    shown.shadow_opacity = shadow_opacity.map(|value| value.clamp(0.0, 1.0));
+    if let Some(angle) = rotation {
+        shown.turn.angle = angle;
+    }
+    if let Some(across) = scale_x.or(scale) {
+        shown.turn.scale[0] = if traits.flips { -across } else { across };
+    }
+    if let Some(down) = scale_y.or(scale) {
+        shown.turn.scale[1] = down;
+    }
+    if let Some(across) = offset_x {
+        shown.turn.offset[0] = if traits.is_mirrored { -across } else { across };
+    }
+    if let Some(down) = offset_y {
+        shown.turn.offset[1] = down;
+    }
+    playing.slide_with_matrix(&mut shown.turn, progress);
+    if width.is_some() || height.is_some() {
+        let Frame { x, y, .. } = shown.frame;
+        let (x, across) = held(x, shown.frame.width, width, traits.anchor[0], traits.moves_anchor);
+        let (y, down) = held(y, shown.frame.height, height, traits.anchor[1], traits.moves_anchor);
+        shown.frame = Frame { x, y, width: across, height: down };
+    }
+    if let Some(value) = radius {
+        shown.radii = [value.max(0.0); 4];
+    }
+    if has_colors && let Some(color) = playing.color(traits.is_shape, progress, theme) {
+        shown.fill.color = Some(color);
+    }
+    if let Some(value) = opacity {
+        shown.opacity = value.clamp(0.0, 1.0);
+    }
+    true
+}
+
+fn glide(playing: &Playing, traits: &Traits<'_>, shown: &mut Shown, moment: Moment) -> bool {
+    let [opacity, across, down] = [Channel::Opacity, Channel::X, Channel::Y].map(|channel| playing.sampled(channel, moment));
+    if let Some(opacity) = opacity {
+        shown.opacity = opacity.clamp(0.0, 1.0);
+    }
+    if let Some(across) = across {
+        shown.turn.offset[0] = if traits.is_mirrored { -across } else { across };
+    }
+    if let Some(down) = down {
+        shown.turn.offset[1] = down;
+    }
+    opacity.is_some() || across.is_some() || down.is_some()
+}
+
+fn settle(settling: &Settling, shown: &mut Shown, now: f64) -> bool {
+    let Some(share) = settling.share(now) else { return false };
+    if settling.moves(Channel::Opacity) {
+        shown.opacity = blend(settling.opacity, shown.opacity, share);
+    }
+    for (axis, channel) in [Channel::X, Channel::Y].into_iter().enumerate() {
+        if settling.moves(channel) {
+            shown.turn.offset[axis] = blend(settling.offset[axis], shown.turn.offset[axis], share);
+        }
+    }
+    if settling.moves(Channel::Rotation) {
+        shown.turn.angle = blend(nearest_turn(settling.angle), nearest_turn(shown.turn.angle), share);
+    }
+    for (axis, channel) in [Channel::ScaleX, Channel::ScaleY].into_iter().enumerate() {
+        if settling.moves(Channel::Scale) || settling.moves(channel) {
+            shown.turn.scale[axis] = blend(settling.scale[axis], shown.turn.scale[axis], share);
+        }
+    }
+    true
+}
+
+impl PageLayout {
+    fn timeline(&self, e: u32) -> Option<Timeline> {
+        let mut at = self.layout.tree.n(e).parent;
+        while at != NIL {
+            let timeline = self.effects.get(&at).and_then(|fx| fx.motions.as_ref()?.keyframes.as_ref()?.timeline);
+            if timeline.is_some() {
+                return timeline;
+            }
+            at = self.layout.tree.n(at).parent;
+        }
+        None
+    }
+
+    pub fn letters(&self, e: u32) -> Option<&ShownLetters> {
+        self.movers.letters(e)
+    }
+
+    pub fn only_drives_control(&self, e: u32) -> bool {
+        self.effects.get(&e).and_then(|fx| fx.motions.as_ref()?.keyframes.as_ref()).is_some_and(|keys| keys.only_drives_control())
+    }
+
+    pub(crate) fn traits(&self, e: u32, kind: Kind) -> Traits<'_> {
+        self.traits_with(e, kind, self.effects.get(&e).map(Arc::as_ref))
+    }
+
+    pub(crate) fn traits_with<'a>(&self, e: u32, kind: Kind, effects: Option<&'a Effects>) -> Traits<'a> {
+        let node = self.layout.tree.n(e);
+        let paint = &self.paints[e as usize];
+        let is_path = effects.is_some_and(|effects| effects.path.is_some());
+        let is_svg = kind == Kind::Svg && (paint.vector as usize) < self.pictures;
+        let is_right_to_left = node.has(bit::RTL);
+        let anchor = effects.and_then(|effects| effects.anchor);
+        let line = effects.map(|effects| &effects.line);
+        let has_dash = line.is_some_and(|line| !line.dash.is_empty());
+        Traits {
+            path: effects.and_then(|effects| effects.path.as_ref()),
+            is_shape: matches!(kind, Kind::Rect | Kind::Circle | Kind::Divider) || is_path,
+            is_path,
+            is_svg,
+            is_line: is_path || is_svg || paint.border > 0.0 && has_dash,
+            has_dash,
+            is_mirrored: node.has(bit::MIRRORED),
+            flips: is_right_to_left && self.poses.get(&e).is_some_and(|pose| pose.flips),
+            anchor: anchor.map_or([0.5; 2], |anchor| anchor.unit(is_right_to_left)),
+            moves_anchor: anchor.is_none(),
+            blur: effects.map_or(0.0, |effects| effects.blur),
+            trim: line.and_then(|line| line.trim).unwrap_or(WHOLE),
+        }
+    }
+
+    pub(crate) fn moving(&mut self, e: u32, kind: Kind, model: &Shown, stage: &Stage) -> Option<(Shown, Option<f64>)> {
+        let owns = self.effects.get(&e).is_some_and(|effects| effects.motions.is_some());
+        if !owns && !self.movers.covers(e) {
+            return None;
+        }
+        let moving = self.advance(e, kind, model, stage);
+        if moving.is_none() && !owns {
+            self.movers.drop(e);
+            self.layout.tree.forget_reach(e);
+        } else if self.movers.lag == 0.0 && let Some(motion) = self.movers.motions.get_mut(&e) {
+            motion.shown = moving.map(|(shown, _)| shown);
+        }
+        moving
+    }
+
+    fn advance(&mut self, e: u32, kind: Kind, model: &Shown, stage: &Stage) -> Option<(Shown, Option<f64>)> {
+        let now = stage.time;
+        let (lag, tail) = (self.movers.lag, self.movers.tail);
+        let played = now - lag;
+        let lands = self.movers.is_still || stage.is_tracking;
+        let known = self.movers.motions.contains_key(&e);
+        let left = if known { None } else { self.movers.updates.left.get(&e).copied() };
+        let is_new = !known && left.is_none();
+        let limits = self.limits;
+        let blur_limit = limits.blur;
+        let empty = Effects::default();
+        let fx_opt = self.effects.get(&e).map(Arc::as_ref);
+        let effects = fx_opt.unwrap_or(&empty);
+        let left_motion = left.map(|old| {
+            let traits = self.traits_with(e, kind, fx_opt);
+            let mut motion = Motion::new(&self.model(e, kind, &self.paints[e as usize], effects, old), &traits);
+            motion.lent = true;
+            motion
+        });
+        let is_hollow = !is_new && lag == 0.0 && self.movers.lending
+            && self.is_hollow(e, kind, &self.paints[e as usize], effects);
+        let is_in_list = !is_new && lag == 0.0 && self.movers.updates.scrolled.moved && self.is_in_list(e);
+        let is_carried = !is_new && lag == 0.0 && self.movers.updates.scrolled.carry != [0.0; 2] && self.is_carried(e);
+        let timeline = effects.motions.as_ref()
+            .and_then(|m| m.keyframes.as_ref())
+            .filter(|keys| keys.follows_timeline())
+            .and_then(|_| self.timeline(e));
+        let defaults = Motions::default();
+        let owns = effects.motions.is_some();
+        let motions = effects.motions.as_ref().unwrap_or(&defaults);
+        let traits = self.traits_with(e, kind, fx_opt);
+        let (theme, movers) = (&self.theme, &mut self.movers);
+        if let Some(motion) = left_motion {
+            movers.add(e, motion);
+        }
+        let update = movers.updates.now;
+        let paint = movers.paint;
+        if is_new {
+            movers.add(e, Motion::new(model, &traits));
+        }
+        let motion = movers.motions.get_mut(&e)?;
+        if motion.paint != paint {
+            movers.painted += 1;
+            if !is_new && motion.paint != paint.wrapping_sub(1) {
+                let playing = motion.playing.take();
+                let moves_mask = motion.moves_mask;
+                **motion = Motion { playing, moves_mask, ..Motion::new(model, &traits) };
+            }
+        }
+        motion.paint = paint;
+        let mut shown = *model;
+        if !is_new {
+            if lag != 0.0 {
+                shown = motion.look(model, played);
+                if let Some(path) = motion.path.as_mut() {
+                    path.look(played);
+                }
+            } else {
+                let own = motions.moves();
+                let curve = own.or(update.map(|update| limits.curve(update.curve))).filter(|_| !lands);
+                if owns {
+                    motion.lent = own.is_none() && (curve.is_some() || motion.lent && motion.runs());
+                }
+                let scrolled = movers.updates.scrolled;
+                let Frame { x, y, width, height } = model.frame;
+                let center = [x + width / 2.0, y + height / 2.0];
+                if scrolled.moved && is_in_list {
+                    motion.center.carry(center);
+                }
+                let origin = motion.origin();
+                if scrolled.carry != [0.0; 2] && !is_carried && !is_near(origin, [x, y]) {
+                    let carried = [0, 1].map(|axis| motion.center.target[axis] + scrolled.carry[axis]);
+                    motion.center.carry(if is_near(carried, center) { center } else { carried });
+                    movers.updates.carriers.push(e);
+                }
+                let stands = is_hollow && motion.lent && !motion.runs() && is_near(motion.origin(), [x, y]);
+                let dress = curve.filter(|_| own.is_some() || update.is_some_and(|update| !update.only_moves));
+                let tint = motions.color.filter(|_| !lands).or(dress);
+                let has_state = model.fill.has_state || motion.fill.target.has_state;
+                let tint = Paces::of(tint, played);
+                let fill = if has_state {
+                    let eases = motions.duration > 0.0 && !movers.is_still;
+                    Paces::of(eases.then(|| Curve::named("easeOut", motions.duration, 0.0)), played)
+                } else {
+                    tint
+                };
+                let by = Paces {
+                    slide: Paces::of(curve.filter(|_| !stands), played),
+                    dress: Paces::of(dress, played),
+                    tint,
+                    fill,
+                    keeps: motion.lent && !lands,
+                };
+                shown = motion.aim(model, &traits, &by, played, tail);
+                if let Some(data) = traits.path {
+                    let path = motion.path.get_or_insert_with(|| path_motion::Outline::new(data));
+                    path.aim_after(data, !effects.original_size, shown.frame, by.dress, by.keeps, played, tail);
+                } else {
+                    motion.path = None;
+                }
+            }
+        }
+        let mut wake = motion.runs().then_some(FRAME);
+        motion.keyed_path = None;
+        motion.mask_progress = None;
+        motion.keyed_matrix = None;
+        if stage.reduces_motion {
+            (motion.playing, motion.settling, motion.settled, motion.letters) = (None, None, false, None);
+            motion.moves_mask = false;
+            if lag == 0.0 && tail == 0.0 {
+                movers.naps.visit(e);
+            }
+            return wake.is_some().then_some((shown, wake));
+        }
+        let aimed = shown;
+        if motion.settling.is_some_and(|settling| !settle(&settling, &mut shown, played)) {
+            motion.settling = None;
+        }
+        let next = motions.keyframes.as_ref();
+        let is_same = match (&motion.playing, next) {
+            (Some(old), Some(next)) => Arc::ptr_eq(&old.source, next) || *old.source == **next,
+            (None, None) => true,
+            _ => false,
+        };
+        let moves_mask = matches!(effects.mask, Some(super::MaskOperand::Path { .. }))
+            && next.is_some_and(|keys| keys.moves_shape());
+        if !is_same || moves_mask && !motion.moves_mask {
+            motion.moves_mask = moves_mask;
+            if let Some(old) = motion.playing.take() {
+                let mut left = shown;
+                let progress = motions.scrub.or_else(|| old.progress(played));
+                let plays = progress.is_some_and(|u| play(&old, &traits, &mut left, theme, blur_limit, u));
+                let settling = Settling::leaving(&old.source, played).filter(|_| plays && !lands);
+                motion.settling = settling.map(|settling| Settling {
+                    opacity: left.opacity,
+                    scale: left.turn.scale,
+                    angle: left.turn.angle,
+                    offset: left.turn.offset,
+                    ..settling
+                });
+                shown = aimed;
+                if let Some(settling) = &motion.settling {
+                    settle(settling, &mut shown, played);
+                }
+            }
+            motion.playing = next.map(|next| Playing::new(next, now, stage.media_offset));
+        }
+        motion.letters = None;
+        let mut is_scrubbed = false;
+        let mut keeps_shown = false;
+        if let Some(playing) = &mut motion.playing {
+            let progress = motions.scrub.or_else(|| playing.progress(played));
+            if playing.source.is_timed() {
+                let timeline = timeline.filter(|_| motions.scrub.is_none());
+                let moment = playing.moment(timeline, progress, played);
+                let glides = playing.source.is_sampled && moment.is_some_and(|moment| glide(playing, &traits, &mut shown, moment));
+                let letters = playing.letters(progress, moment, motions.has_own_text || motions.scrub.is_some(), shown.opacity);
+                if letters.as_ref().is_some_and(|letters| !letters.copies.is_empty()) {
+                    shown.opacity = 1.0;
+                }
+                if glides || letters.is_some() {
+                    is_scrubbed = motions.scrub.is_some();
+                    if !is_scrubbed {
+                        let next = playing.next_letter(progress, played).filter(|_| wake.is_none() && lag == 0.0);
+                        wake = Some(next.unwrap_or(0.0).max(FRAME));
+                    }
+                }
+                movers.lettered |= letters.is_some();
+                motion.letters = letters.map(Box::new);
+            }
+            shown.window = playing.window(progress, [shown.frame.width, shown.frame.height]);
+            if traits.is_path || matches!(effects.mask, Some(super::MaskOperand::Path { .. })) {
+                motion.keyed_path = progress.and_then(|u| playing.source.path.as_ref()?.sample(u));
+            }
+            if matches!(effects.mask, Some(super::MaskOperand::Path { stroke, .. }) if stroke > 0.)
+                && playing.has(|c| matches!(c, Channel::StrokeStart | Channel::StrokeEnd | Channel::LineWidth))
+            {
+                motion.mask_progress = progress;
+            }
+            motion.keyed_matrix = progress.and_then(|u| playing.matrix(u)).map(|keyed| {
+                Box::new(effects.matrix.as_deref().map_or(keyed, |own| keyed.concat(*own)))
+            });
+            let has_shadow = shown.shadow.is_some();
+            if let Some(progress) = progress
+                && (play(playing, &traits, &mut shown, theme, blur_limit, progress)
+                    || motion.keyed_path.is_some() || motion.mask_progress.is_some())
+            {
+                is_scrubbed = motions.scrub.is_some();
+                if playing.is_still() {
+                    keeps_shown = true;
+                } else if !is_scrubbed && wake.is_none() && lag == 0.0 {
+                    let rest = playing.rest(played, |channel| traits.sees(channel, has_shadow));
+                    wake = Some(rest.unwrap_or(0.0).max(FRAME));
+                } else if !is_scrubbed {
+                    wake = Some(FRAME);
+                }
+            }
+        }
+        if motion.settling.is_some() {
+            wake = Some(FRAME);
+        }
+        if lag == 0.0 && tail == 0.0 {
+            movers.naps.visit(e);
+        }
+        (wake.is_some() || is_scrubbed || keeps_shown || shown.window.is_some()).then_some((shown, wake))
+    }
+
+    pub(crate) fn begin_motion(&mut self, size: [f64; 2]) {
+        let tree = &mut self.layout.tree;
+        self.movers.begin(size, &self.effects, |e| tree.forget_reach(e));
+    }
+}

@@ -1,0 +1,18 @@
+name: Changed container
+on: push
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: {side: [before, after]}
+    steps:
+      - uses: actions/checkout@v4
+      - if: matrix.side == 'before'
+        run: rm -r rust/runtime && mv ci-before/runtime rust/runtime
+      - run: rustup update stable --no-self-update
+      - run: cargo test --release --locked -p loom-render --test runtime leav 2>&1 | tail -60
+        shell: bash
+        working-directory: rust
