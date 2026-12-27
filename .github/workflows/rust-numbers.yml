@@ -1,0 +1,56 @@
+name: Rust numbers
+on: push
+permissions:
+  contents: read
+jobs:
+  quick:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 3}
+      - run: rustup update stable --no-self-update
+      - run: cargo test -p loom-numbers && cd numbers && cargo fmt -- --check
+        working-directory: rust
+      - run: |
+          for c in HEAD~2 HEAD~1; do
+            git checkout -q $c -- rust Devkit
+            for f in Devkit/gpui Devkit/android Devkit/desktop/Tests/lifecycle; do
+              cp $f/Cargo.lock /tmp/lock
+              cargo metadata --format-version 1 --manifest-path $f/Cargo.toml > /dev/null || echo "LOCK $f metadata failed"
+              diff /tmp/lock $f/Cargo.lock && echo "LOCK $c $f ok" || echo "LOCK $c $f differs"
+            done
+          done
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [answers, speed]
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 3}
+      - if: matrix.mode == 'speed'
+        run: sudo apt-get update -q && sudo apt-get install -yq valgrind
+      - run: rustup update stable --no-self-update
+      - run: bash ci-answers/run.sh ${{ matrix.mode }}
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        variant: [base, patch]
+    defaults:
+      run: {shell: bash, working-directory: rust}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 3}
+      - run: rustup update stable --no-self-update && rustc --version
+      - if: matrix.variant == 'base'
+        run: git checkout -q HEAD~2 -- . && rm -rf numbers
+      - if: matrix.variant == 'patch' && runner.os == 'Linux'
+        run: |
+          for c in numbers compiler runtime; do (cd $c && cargo fmt -- --check) || true; done
+          cargo clippy --locked -p loom-numbers -p loom-compiler -p loom-runtime 2>&1 | tail -60
+      - run: cargo test --release --no-fail-fast -p loom-compiler -p loom-runtime $([ ${{ matrix.variant }} = patch ] && echo "-p loom-numbers --locked")
