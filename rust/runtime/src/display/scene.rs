@@ -780,6 +780,7 @@ impl PageLayout {
         } else if into.exits.holds_items() {
             into.exits.clear();
         }
+        self.partings.drawn(track_exits, into.exits.is_leaving());
         self.movers.updates.end();
         self.movers.naps.close();
         into.due = into.wake.map_or(f64::INFINITY, |wake| if wake > FRAME { now + wake } else { now });

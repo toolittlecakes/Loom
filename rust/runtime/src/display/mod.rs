@@ -48,6 +48,7 @@ mod effects;
 mod element_transition;
 pub(crate) use element_transition::Entrances;
 pub use element_transition::{Departure, ExitGroups, ExitSample};
+pub(crate) use element_transition::Partings;
 pub use keyframes::ExitOpacity;
 pub use motion::ExitColor;
 pub use voice_blob::LeavingWave;
