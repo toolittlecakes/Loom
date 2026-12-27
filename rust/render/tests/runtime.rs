@@ -2556,7 +2556,7 @@ ZStack(alignment: .topLeading) {{
 #[test]
 fn active_pager_slide_targets_pager_rest_after_raw_scroll() {
     use loom_runtime::display::Stage;
-    use loom_runtime::layout::{slides::Slides, tree::Kind};
+    use loom_runtime::layout::{flights::Moment, slides::Slides, tree::Kind};
     use loom_runtime::model::SlotId;
     use loom_runtime::session::{Event, Input};
     let bytes = drawing_document(r#"
@@ -2572,19 +2572,59 @@ Pager(selection: page) {
     let mut slides = Slides::default();
     let mut display = Display::default();
     let size = Size { width: 320., height: 80. };
+    let moment = Moment { now: 0., reduces_motion: false };
     page.show(&mut session, &mut Lines, size).unwrap();
     slides.display(&mut page, Stage::at(0.0), size, Grid::default(), &mut display);
 
     session.step(&[Event::Set(SlotId(0), Input::Int(0))]).unwrap();
     page.show(&mut session, &mut Lines, size).unwrap();
-    slides.display(&mut page, Stage::at(0.0), size, Grid::default(), &mut display);
+    slides.start(&mut page, &mut session, &mut Lines, size, moment).unwrap();
     let pager = page.layout.tree.nodes.iter().position(|n| n.kind == Kind::HScroll).unwrap() as u32;
     assert_eq!(page.layout.offset(pager).x, 320.);
 
     page.follow_scroll(pager, 240.);
     assert_eq!(page.layout.offset(pager).x, 560.);
-    slides.display(&mut page, Stage::at(0.0), size, Grid::default(), &mut display);
+    slides.step(&mut page, moment);
     assert_eq!(page.layout.offset(pager).x, 320.);
+}
+
+#[test]
+fn a_strip_that_glides_far_has_every_row_it_shows() {
+    use loom_runtime::{
+        layout::tree::Kind,
+        model::SlotId,
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+    let bytes = drawing_document(r##"
+state selected = "r0"
+ScrollView(.horizontal, reveal: "tab." + selected, justify: .center) {
+    List(.horizontal, spacing: 0) {
+        for row in range(40) key row {
+            Rect().fill("#33cc66").frame(width: 36, height: 36).id("tab.r" + row)
+        }.rowHeight(36)
+    }.frame(height: 36)
+}.frame(width: 360, height: 36)
+"##);
+    let mut surface = Surface { viewport: Size { width: 360., height: 36. }, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+    let mut offsets = Vec::new();
+    for (now, pick) in [(1., None), (2., Some("r39")), (2.05, None), (2.15, None), (3., None), (4., Some("r0")), (4.05, None), (5., None)] {
+        surface.now = now;
+        let events: Vec<_> = pick.iter().map(|&row| Event::Set(SlotId(0), Input::Text(row))).collect();
+        let shown = page.step(&events, &[], surface, &mut Lines).unwrap();
+        let tree = &shown.layout.layout.tree;
+        let strip = tree.nodes.iter().position(|node| node.kind == Kind::HScroll).unwrap() as u32;
+        let offset = tree.offset(strip).x;
+        let built: Vec<_> = shown.session.instances().iter().filter_map(|item| item.row_index).collect();
+        for row in (offset / 36.).floor() as usize..((offset + 360.) / 36.).ceil().min(40.) as usize {
+            assert!(built.iter().any(|&index| index as usize == row), "row {row} at {now}, offset {offset}");
+        }
+        offsets.push(offset);
+    }
+    assert_eq!([offsets[0], offsets[1], offsets[4], offsets[5], offsets[7]], [0., 0., 1080., 1080., 0.]);
+    assert!(0. < offsets[2] && offsets[2] < offsets[3] && offsets[3] < 1080.);
+    assert!(0. < offsets[6] && offsets[6] < 1080.);
 }
 
 #[test]

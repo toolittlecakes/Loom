@@ -932,7 +932,7 @@ impl Report {
             page.wave_seed = capture.is_some().then_some(1);
             page.layout.scale = if capture.is_some() { scale } else { 2.0 };
             page.layout.right_to_left = *rtl;
-            page.row_keep = Some(4.0);
+            page.row_keep = capture.is_none().then_some(4.0);
             page.builds_rows_later = capture.is_some();
             page.theme = Theme::standard(*dark);
             page.without_tokens = capture.is_none();
@@ -1043,6 +1043,11 @@ impl Report {
                                 }
                             }
                             host.advance(s, &reader, host.now, &pure)?;
+                            let moment = loom_runtime::layout::flights::Moment {
+                                now: host.now / 1000.0,
+                                reduces_motion: false,
+                            };
+                            slides.step(&mut page, moment);
                             page.build_more_rows();
                             for pass in 0..16 {
                                 let prior = s.effects().len();
@@ -1063,10 +1068,6 @@ impl Report {
                                 }
                             }
                             if capture.is_some() {
-                                let moment = loom_runtime::layout::flights::Moment {
-                                    now: host.now / 1000.0,
-                                    reduces_motion: false,
-                                };
                                 for request in host.scrolls.drain(..) {
                                     page.scroll_to(request);
                                 }
@@ -1074,6 +1075,8 @@ impl Report {
                                 pager_turns = page.move_scrolls(s, measure, size, moment)
                                     .map_err(|e| format!("scroll motion: {e:?}"))?.turns;
                                 host.collect_from(s, &reader, prior)?;
+                                slides.start(&mut page, s, measure, size, moment)
+                                    .map_err(|e| format!("slide: {e:?}"))?;
                             }
                             shown = true;
                             Ok(())

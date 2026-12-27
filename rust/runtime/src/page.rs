@@ -1450,6 +1450,11 @@ impl<'doc> Page<'doc> {
                 self.layout.layout.tree.invalidate_subtree(root);
             }
         }
+        let moment = Moment {
+            now: surface.now,
+            reduces_motion: surface.reduces_motion,
+        };
+        self.slides.step(&mut self.layout, moment);
         self.layout.build_more_rows();
         self.session
             .show(&mut self.layout, host, surface.viewport)?;
@@ -1458,12 +1463,10 @@ impl<'doc> Page<'doc> {
             &mut self.session,
             host,
             surface.viewport,
-            Moment {
-                now: surface.now,
-                reduces_motion: surface.reduces_motion,
-            },
+            moment,
         )?;
         self.session.dispatch_scrolls(&mut self.layout)?;
+        self.slides.start(&mut self.layout, &mut self.session, host, surface.viewport, moment)?;
         self.layout.follow_rows(&self.session, host, surface.now, surface.reduces_motion)?;
         self.pager_turns.extend(moved.turns);
         let stage = crate::display::Stage {
