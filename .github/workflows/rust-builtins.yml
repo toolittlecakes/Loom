@@ -1,0 +1,72 @@
+name: Rust builtins
+on: push
+permissions:
+  contents: read
+jobs:
+  answers:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-26]
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: rustup update stable --no-self-update
+      - uses: actions/cache@v4
+        with: {path: ci-out/swift, key: "${{ matrix.os }}-swift-3-${{ hashFiles('ci-builtins/gen.py', 'ci-builtins/main.swift') }}"}
+      - run: bash ci-builtins/run.sh
+  speed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: sudo apt-get update -q && sudo apt-get install -yq valgrind
+      - run: rustup update stable --no-self-update
+      - run: bash ci-builtins/speed.sh
+  quick:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update
+      - run: cargo check --locked -p loom-compiler --tests 2>&1 | grep -A12 "^error" | head -80
+        working-directory: rust
+      - run: |
+          for c in sorting strings svg compiler tools runtime text-tools; do (cd $c && cargo fmt -- --check > fmt.log || { echo "FMT $c"; grep -A25 "sorting/\|strings/\|src/vm.rs\|src/builtins\|record.rs\|standard.rs\|number.rs\|json.rs\|check.rs\|letters.rs\|builtins/json.rs\|text_facts.rs\|field_label.rs\|operations.rs" fmt.log | head -90; }); done
+          cargo clippy --locked -p loom-sorting -p loom-strings -p loom-compiler -p loom-runtime -p loom-tools 2>&1 | grep -A12 "sorting\|strings/src\|compiler/src\|tools/src\|runtime/src" | head -80
+        working-directory: rust
+      - run: |
+          for f in Devkit/gpui Devkit/android Devkit/desktop/Tests/lifecycle; do
+            cargo metadata --locked --format-version 1 --manifest-path $f/Cargo.toml > /dev/null && echo "LOCK $f ok" || echo "LOCK $f differs"
+          done
+  capitals:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix: {os: [ubuntu-24.04, macos-26]}
+    steps:
+      - uses: actions/checkout@v4
+      - run: swiftc -O ci-builtins/capitals.swift -o p && ./p && cp ci-builtins/capitals.rs rust/strings/tests/ci_capitals.rs && rustup update stable --no-self-update
+      - run: cargo test --release -p loom-strings --test ci_capitals -- --nocapture 2>&1 | grep "CAPITAL\|^error\|test result"
+        working-directory: rust
+  table:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          for f in auxiliary/GraphemeBreakProperty.txt emoji/emoji-data.txt DerivedCoreProperties.txt; do curl -sfL --create-dirs -o ucd/$f https://www.unicode.org/Public/17.0.0/ucd/$f; done
+          python3 rust/strings/unicode/characters.py ucd && python3 rust/strings/unicode/capitals.py ucd && git diff --exit-code && echo "TABLE same"
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    defaults:
+      run: {shell: bash, working-directory: rust}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update && rustc --version
+      - run: cargo test --release --no-fail-fast --locked -p loom-sorting -p loom-strings -p loom-svg -p loom-compiler -p loom-runtime -p loom-tools -p loom-text-tools -p loom-bridge
