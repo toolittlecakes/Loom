@@ -1,0 +1,57 @@
+name: Pages like in Swift
+on: push
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: Loom}
+      - uses: actions/checkout@v4
+        with:
+          repository: TelegramMessenger/telegram-macos
+          ref: loom
+          path: app
+          submodules: false
+          sparse-checkout: |
+            packages
+            Telegram-Mac/en.lproj
+            Resources
+      - run: rustup update stable --no-self-update; swift --version; xcrun -f metal || xcodebuild -downloadComponent MetalToolchain
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            out/rust
+            out/swift
+            out/native
+            Loom/Devkit/gpui/target
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: pages-mac-${{ github.sha }}
+          restore-keys: pages-mac-
+      - run: bash ci-pages/run.sh
+        working-directory: Loom
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: |
+            out/rust
+            out/swift
+            out/native
+            Loom/Devkit/gpui/target
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: pages-mac-${{ github.sha }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proof
+          path: |
+            out/proof/all/*.tsv
+            out/proof/all/results.jsonl
+            out/proof/all/bundles
+            out/proof/all/projection
+            out/pixels.jsonl
+            out/frames
