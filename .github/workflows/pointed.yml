@@ -1,0 +1,18 @@
+name: Pointed
+on: push
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: {rev: [37c72986e12b638dd78f5b3b5bf2fa2d27918a46, 54a145cdfd39a4bc9c3434afb051d6f9f3f63a51]}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: git checkout -q ${{ matrix.rev }}
+      - run: rustup update stable --no-self-update
+      - run: cargo test --release --locked -p loom-runtime --test pointed 2>&1 | tail -30
+        shell: bash
+        working-directory: rust
