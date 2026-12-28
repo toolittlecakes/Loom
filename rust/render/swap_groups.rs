@@ -54,10 +54,7 @@ impl Marks {
         self.cuts.truncate(cuts);
     }
 
-    pub(super) fn drop_layer(&mut self, from: [usize; 2]) {
-        if self.follows_layers {
-            self.truncate(from);
-        }
+    pub(super) fn drop_layer(&mut self, _: [usize; 2]) {
     }
 
     pub(super) fn close_layer<T>(batch: &mut Batch<'_>, ([found, cuts], start): ([usize; 2], usize), close: impl FnOnce(&mut Batch<'_>) -> T) -> T {
