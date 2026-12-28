@@ -74,15 +74,22 @@ impl Marks {
         let look = || stage(|s| {
             let inside = s.frame.items.get(start..).unwrap_or_default();
             let keeps = inside.iter().take_while(|item| matches!(item.shape, Shape::Group(crate::desktop::group::Group::Keep { .. }, _))).count();
-            (inside.len(), keeps)
+            let picture = match inside {
+                [Item { shape: Shape::Image(draw), .. }] => Some(draw.data.id),
+                _ => None,
+            };
+            (inside.len(), keeps, picture)
         });
-        let (inside, before) = look();
+        let (inside, before, old) = look();
         let closed = close(batch);
-        let (left, after) = look();
+        let (left, after, new) = look();
         let added = after.saturating_sub(before);
         if left < inside + added {
             batch.marks.truncate(from);
             return closed;
+        }
+        if new != old {
+            batch.marks.found.truncate(from[0]);
         }
         batch.marks.shift(from, added);
         closed

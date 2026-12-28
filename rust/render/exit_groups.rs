@@ -310,6 +310,67 @@ impl Hosted {
     }
 }
 
+pub(super) struct MovingBlur {
+    sigma: f32,
+    content: Recorded,
+    image: gpui::ImageId,
+}
+
+impl MovingBlur {
+    fn redraw(&self, s: &mut super::Stage, image: &mut super::media::Draw, change: f32) -> Result<(), Error> {
+        let (start, stops) = (s.frame.items.len(), s.frame.stops.len());
+        for item in &self.content.items {
+            let shape = copy_shape(&item.shape, &self.content, &mut s.frame, 0, Default::default(), 1.)?;
+            if let Shape::Path(outline, _) = &shape {
+                s.layers.record(true, s.frame.items.len(), &outline.contours);
+            }
+            s.frame.items.push(Item { clip: item.clip, shape, curve: item.curve });
+        }
+        reblur(s, start, image, self.sigma, change);
+        s.frame.stops.truncate(stops);
+        Ok(())
+    }
+}
+
+fn reblur(s: &mut super::Stage, start: usize, image: &mut super::media::Draw, sigma: f32, change: f32) -> bool {
+    let Some(drawn) = soft::blur_items(s, start, sigma + change, &mut image.data) else { return false };
+    let reach = gpui::px(crate::desktop::blur::REACH * (drawn - sigma));
+    (image.image, image.bounds) = (image.image.dilate(reach), image.bounds.dilate(reach));
+    true
+}
+
+pub(super) fn end_moving_blur(batch: &mut Batch<'_>, sigma: f32) {
+    let content = stage(|s| {
+        let start = s.layers.start()?;
+        let mut content = Recorded::default();
+        for item in s.frame.items.get(start..)? {
+            let shape = copy_shape(&item.shape, &s.frame, &mut content, 0, Default::default(), 1.).ok()?;
+            content.items.push(Item { clip: item.clip, shape, curve: item.curve });
+        }
+        Some((start, content))
+    });
+    end_blur(batch, sigma);
+    if let Some((start, content)) = content
+        && let Some(image) = stage(|s| match s.frame.items.get(start..) {
+            Some([Item { shape: Shape::Image(draw), .. }]) => Some(draw.data.id),
+            _ => None,
+        })
+    {
+        batch.exit_blurs.push(Rc::new(MovingBlur { sigma, content, image }));
+    }
+}
+
+fn blurs(batch: &Batch<'_>, items: Range<usize>) -> Vec<Rc<MovingBlur>> {
+    if batch.exit_blurs.is_empty() {
+        return Vec::new();
+    }
+    stage(|s| {
+        let shown = s.frame.items.get(items).unwrap_or_default();
+        let shows = |blur: &&Rc<MovingBlur>| shown.iter().any(|item| matches!(&item.shape, Shape::Image(draw) if draw.data.id == blur.image));
+        batch.exit_blurs.iter().filter(shows).cloned().collect()
+    })
+}
+
 pub(super) fn end_blur(batch: &mut Batch<'_>, sigma: f32) {
     if batch.exit_media.is_empty() {
         soft::loom_blur_end(sigma);
@@ -515,6 +576,7 @@ pub(super) struct Source {
     stops: Vec<(Frame, f64)>,
     items: Range<usize>,
     media: std::collections::BTreeMap<usize, Hosted>,
+    blurs: Vec<Rc<MovingBlur>>,
     paths: std::collections::BTreeMap<*const Contours, Rc<VectorFill>>,
     drops: std::collections::BTreeMap<usize, super::scene_batch::Frost>,
     alphas: Alphas,
@@ -870,6 +932,7 @@ fn hold_unseen(
         waves: batch.waves.split_off(waves),
         arrivals,
         scroll_snap: batch.scroll_snap,
+        blurs: blurs(batch, items.clone()),
         media: batch.exit_media.split_off(&start).into_iter().map(|(at, hosted)| (at - start, hosted)).collect(),
         paths: batch.exit_paths.split_off(&start).into_values().map(|path| (Rc::as_ptr(&path.contours), path)).collect(),
         drops: batch.exit_drops.split_off(&start).into_iter().map(|(at, drop)| (at - start, drop)).collect(),
@@ -1119,6 +1182,7 @@ fn captured(batch: &Batch<'_>, scene: &drawing::Scene, source: &drawing::ExitSou
         stops: batch.stops.iter().filter(|(at, ..)| (start..end).contains(at)).map(|&(_, area, reach)| (area, reach)).collect(),
         items: start..end,
         arrivals,
+        blurs: blurs(batch, start..end),
         media: batch.exit_media.range(start..end).map(|(&at, hosted)| (at - start, hosted.clone())).collect(),
         paths: batch.exit_paths.range(start..end).map(|(_, path)| (Rc::as_ptr(&path.contours), path.clone())).collect(),
         drops: batch.exit_drops.range(start..end).map(|(&at, &drop)| (at - start, drop)).collect(),
@@ -1301,8 +1365,8 @@ impl Groups {
     pub(super) fn texts(&self) -> impl Iterator<Item = u32> {
         self.previous
             .iter()
-            .filter_map(|(source, record)| record.items.get(source.items.clone()))
-            .flatten()
+            .filter_map(|(source, record)| Some((record.items.get(source.items.clone())?, &source.blurs)))
+            .flat_map(|(items, blurs)| items.iter().chain(blurs.iter().flat_map(|blur| &blur.content.items)))
             .filter_map(|item| super::text_handle(&item.shape))
     }
 
@@ -1684,17 +1748,25 @@ impl Groups {
                                 && let Some(data) = super::media::image_data(picture.handle, picture.time, hosted.place.size.width.into(), hosted.place.size.height.into(), picture.tint.unwrap_or(0), picture.grows, s.scale)
                             {
                                 if let Some(blur) = &hosted.blur {
-                                    if data.id != hosted.image || factor != 1. {
+                                    let change = slid.map_or(0., |slid| slid.blur) as f32;
+                                    if data.id != hosted.image || factor != 1. || change != 0. {
                                         let opacity = blur.opacity * factor as f32;
                                         let draw = super::media::Draw { bounds: blur.bounds, image: hosted.place, radii: blur.radii, opacity, data };
-                                        let item = Item { clip: blur.clip, shape: Shape::Image(draw), curve: item.curve };
-                                        if soft::blur_picture(s, item, blur.sigma, &mut image.data) {
+                                        let start = s.frame.items.len();
+                                        s.frame.items.push(Item { clip: blur.clip, shape: Shape::Image(draw), curve: item.curve });
+                                        if reblur(s, start, image, blur.sigma, change) {
                                             factor = 1.;
                                         }
                                     }
                                 } else {
                                     image.data = data;
                                 }
+                            }
+                            if let Some(slid) = slid.filter(|slid| slid.blur != 0.)
+                                && let Shape::Image(image) = &mut shape
+                                && let Some(blur) = source.blurs.iter().find(|blur| blur.image == image.data.id)
+                            {
+                                blur.redraw(s, image, slid.blur as f32)?;
                             }
                             match moved.iter().find(|(at, _)| *at == index) {
                                 Some((_, Some(outline))) => redraw(&mut shape, outline),
@@ -1811,6 +1883,16 @@ impl Groups {
                             if scales && let Shape::Group(_, bounds) = &mut shape {
                                 *bounds = super::layer::whole_pixels(*bounds, s.scale).intersect(seen.as_ref().unwrap_or(bounds));
                                 clip = *bounds;
+                            }
+                            if slid.is_some() && let Shape::Group(crate::desktop::group::Group::Blur(_), bounds) = &mut shape {
+                                let mut region = super::layer::whole_pixels(*bounds, s.scale);
+                                for limit in own.iter().chain(s.visible_clip(None).filter(|_| !transformed).as_ref()) {
+                                    region = region.intersect(limit);
+                                }
+                                if !region.is_empty() {
+                                    (*bounds, clip) = (region, region);
+                                    keep_region(&mut s.frame.items, region);
+                                }
                             }
                             if let Shape::Path(outline, _) = &mut shape
                                 && slid.and_then(|slid| slid.sides).is_some_and(|sides| sides.rests())
@@ -2265,6 +2347,7 @@ impl Slide {
             sides: slid.sides.map(|sides| sides.scaled([size; 2])),
             turn,
             edge: slid.edge.map(|edge| edge.scaled(size)),
+            blur: slid.blur * size,
         }
     }
 }
@@ -2326,6 +2409,10 @@ fn slide(shape: &mut Shape, slid: drawing::Slid, clip: gpui::Bounds<gpui::Pixels
     if let Some(edge) = slid.edge {
         line(shape, edge);
     }
+    if slid.blur != 0. && let Shape::Group(crate::desktop::group::Group::Blur(radius), bounds) = shape {
+        *radius = (f64::from(*radius) + slid.blur).max(0.) as f32;
+        *bounds = bounds.dilate(gpui::px(crate::desktop::blur::REACH * slid.blur.max(0.) as f32));
+    }
     if let Some((factor, by)) = zoomed(slid) {
         stretch(shape, factor, |value, axis| (f64::from(value) * factor + by[axis]) as f32);
         if let Shape::Group(crate::desktop::group::Group::Blur(radius), _) = shape {
@@ -2333,6 +2420,22 @@ fn slide(shape: &mut Shape, slid: drawing::Slid, clip: gpui::Bounds<gpui::Pixels
         }
     } else if let Some(drawing::Affine { a, b, c, d, tx, ty }) = slid.turn {
         swing(shape, Affine { a, b, c, d, tx, ty });
+    }
+}
+
+fn keep_region(items: &mut [Item], region: gpui::Bounds<gpui::Pixels>) {
+    use crate::desktop::group::Group;
+    let mut inner = 0;
+    for item in items.iter_mut().rev() {
+        match &mut item.shape {
+            Shape::Group(Group::Keep { .. }, bounds) if inner == 0 => {
+                (*bounds, item.clip) = (region, region);
+                return;
+            }
+            Shape::Group(Group::Keep { .. }, _) => inner -= 1,
+            Shape::Group(group, _) => inner += group.reads(),
+            _ => {}
+        }
     }
 }
 
@@ -3098,6 +3201,7 @@ mod tests {
             paths: Default::default(),
             drops: Default::default(),
             media: Default::default(),
+            blurs: Vec::new(),
             alphas: Default::default(),
             scales: Vec::new(),
             fades: Vec::new(),
@@ -3138,6 +3242,7 @@ mod tests {
             paths: Default::default(),
             drops: Default::default(),
             media: Default::default(),
+            blurs: Vec::new(),
             alphas: Default::default(),
             joined: Vec::new(),
             alpha: 1.,
@@ -3390,6 +3495,7 @@ mod tests {
             alpha: 1.,
             arrivals: Vec::new(),
             media: Default::default(),
+            blurs: Vec::new(),
             alphas: Default::default(),
             scales: Vec::new(),
             fades: Vec::new(),
@@ -3618,6 +3724,7 @@ mod tests {
             drops: Default::default(),
             arrivals: Vec::new(),
             media: Default::default(),
+            blurs: Vec::new(),
             alphas: Default::default(),
             scales: Vec::new(),
             fades: Vec::new(),

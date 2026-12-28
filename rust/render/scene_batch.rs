@@ -1601,7 +1601,10 @@ impl Painter<'_> {
         if look.blur > 0. {
             super::exit_groups::preserve(&mut batch.sources[before..]);
             let transform = look.deep.map_or(canvas.t, |tilt| tilt.flat);
-            Marks::close_layer(batch, layer, |batch| super::exit_groups::end_blur(batch, (look.blur * transform.magnitude()) as f32));
+            let sigma = (look.blur * transform.magnitude()) as f32;
+            let is_kept = batch.hosted_depth == 0 && !self.scene.exits.sources.is_empty() && self.layout.is_some_and(|layout| layout.moves_blur(look.own));
+            let end = if is_kept { super::exit_groups::end_moving_blur } else { super::exit_groups::end_blur };
+            Marks::close_layer(batch, layer, |batch| end(batch, sigma));
             self.blurs -= 1;
         }
         result
