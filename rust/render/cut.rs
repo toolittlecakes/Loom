@@ -1,4 +1,4 @@
-use super::{Batch, Error, Quad, Stage, exit_groups::Whole, placement, rect};
+use super::{Batch, Error, Quad, Stage, exit_groups::{Whole, look}, placement, rect};
 use loom_render::{clip::RoundedRect, geometry::Edges};
 
 #[derive(Clone, Copy)]
@@ -49,15 +49,15 @@ impl Batch<'_> {
             stops: [0., 1.],
             quad,
         };
-        let (start, clip) = (stage.frame.items.len(), stage.clips.last().copied());
+        let start = stage.frame.items.len();
         self.cut(stage, cut, opacity, self.depth)?;
         let items = start..stage.frame.items.len();
         if self.keeps_wholes
-            && !items.is_empty()
             && quad.gradient.is_none()
-            && self.clips[..self.depth].iter().any(|clip| clip.reaches(cut.view.rect))
+            && self.blend.is_none()
+            && let Some(look) = look(&stage.frame.items[start..])
         {
-            self.wholes.push(Whole { items, quad, opacity, depth: self.depth, clip });
+            self.wholes.push(Whole { items, quad, opacity, depth: self.depth, clips: stage.clips.len(), look });
         }
         Ok(())
     }
