@@ -2152,6 +2152,7 @@ impl Slide {
             radii: slid.radii.map(|radii| radii.map(|corners| corners.map(|radius| radius * size))),
             sides: slid.sides.map(|sides| sides.scaled([size; 2])),
             turn,
+            edge: slid.edge.map(|edge| edge.scaled(size)),
         }
     }
 }
@@ -2210,6 +2211,9 @@ fn slide(shape: &mut Shape, slid: drawing::Slid, clip: gpui::Bounds<gpui::Pixels
         }
         _ => {}
     }
+    if let Some(edge) = slid.edge {
+        line(shape, slid, edge);
+    }
     if let Some((factor, by)) = zoomed(slid) {
         stretch(shape, factor, |value, axis| (f64::from(value) * factor + by[axis]) as f32);
         if let Shape::Group(crate::desktop::group::Group::Blur(radius), _) = shape {
@@ -2220,6 +2224,77 @@ fn slide(shape: &mut Shape, slid: drawing::Slid, clip: gpui::Bounds<gpui::Pixels
     }
 }
 
+fn line(shape: &mut Shape, slid: drawing::Slid, edge: drawing::SlidEdge) {
+    use super::super::Fill;
+    let colored = |old: &mut gpui::Hsla| if let Some(color) = edge.color(f64::from(old.a)) {
+        *old = gpui::rgba(loom_render::runtime::packed(color, 1.)).into();
+    };
+    match shape {
+        Shape::Quad(_, _, _, edges, color) if *edges != Default::default() => {
+            for side in [&mut edges.top, &mut edges.right, &mut edges.bottom, &mut edges.left] {
+                *side = gpui::px((f64::from(f32::from(*side)) + edge.growth).max(0.) as f32);
+            }
+            colored(color);
+        }
+        Shape::Quad(_, _, Fill::Solid(color), ..) => colored(color),
+        Shape::Path(outline, Fill::Solid(color)) => {
+            colored(color);
+            restroke(outline, edge.growth, slid.growth);
+        }
+        Shape::Masked(inner, _) => line(inner, slid, edge),
+        _ => {}
+    }
+}
+
+fn restroke(outline: &mut Outline, wider: f64, growth: [f64; 2]) {
+    let PathStyleKey::Stroke { width, cap, join, miter } = outline.contours.style else { return };
+    let steps = &outline.contours.steps;
+    let Some(&[Step::Move(x, y), Step::Line(right, down)]) = steps.first_chunk() else { return };
+    if wider == 0. && growth == [0.; 2] {
+        return;
+    }
+    let angle = f64::from(down - y).atan2(f64::from(right - x));
+    let (sin, cos) = angle.sin_cos();
+    let from = Affine { a: cos, b: sin, c: -sin, d: cos, tx: 0., ty: 0. };
+    let to = Affine { b: -sin, c: sin, ..from };
+    let ends = steps.iter().filter_map(|step| match *step {
+        Step::Move(x, y) | Step::Line(x, y) | Step::Cubic([.., x, y]) => Some(to.apply(x.into(), y.into())),
+        Step::Close => None,
+    });
+    let [left, top, right, bottom] = ends.fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |[left, top, right, bottom], (x, y)| {
+        [left.min(x), top.min(y), right.max(x), bottom.max(y)]
+    });
+    let fitted = |start: f64, end: f64, growth: f64| {
+        let factor = if end > start { (end - start + growth - wider).max(0.) / (end - start) } else { 1. };
+        (factor, start * (1. - factor) + wider / 2.)
+    };
+    let ((a, tx), (d, ty)) = (fitted(left, right, growth[0]), fitted(top, bottom, growth[1]));
+    let place = to.then(Affine { a, b: 0., c: 0., d, tx, ty }).then(from);
+    let steps = turned_steps(steps, place);
+    let more = gpui::px((growth[0].abs().max(growth[1].abs()) + wider.max(0.)) as f32);
+    (outline.bounds, outline.area) = (outline.bounds.dilate(more), outline.area.dilate(more));
+    let width = (f64::from(f32::from_bits(width)) + wider).max(0.) as f32;
+    let style = PathStyleKey::Stroke { width: width.to_bits(), cap, join, miter };
+    outline.key = path_key(style, &outline.contours.dash, &steps);
+    outline.contours = Contours::new(style, &steps, &outline.contours.dash);
+}
+
+fn turned_steps(steps: &[Step], place: Affine) -> Vec<Step> {
+    let point = |x: f32, y: f32| {
+        let (x, y) = place.apply(x.into(), y.into());
+        [x as f32, y as f32]
+    };
+    steps.iter().map(|step| match *step {
+        Step::Move(x, y) => { let [x, y] = point(x, y); Step::Move(x, y) }
+        Step::Line(x, y) => { let [x, y] = point(x, y); Step::Line(x, y) }
+        Step::Cubic([a, b, c, d, x, y]) => {
+            let [[a, b], [c, d], [x, y]] = [point(a, b), point(c, d), point(x, y)];
+            Step::Cubic([a, b, c, d, x, y])
+        }
+        Step::Close => Step::Close,
+    }).collect()
+}
+
 fn swing(shape: &mut Shape, turn: Affine) {
     let placed = |bounds: &mut gpui::Bounds<gpui::Pixels>| {
         let [left, top, right, bottom] = sides(bounds).map(f64::from);
@@ -2228,19 +2303,7 @@ fn swing(shape: &mut Shape, turn: Affine) {
     };
     match shape {
         Shape::Path(outline, _) => {
-            let place = |x: f32, y: f32| {
-                let (x, y) = turn.apply(x.into(), y.into());
-                [x as f32, y as f32]
-            };
-            let steps: Vec<_> = outline.contours.steps.iter().map(|step| match *step {
-                Step::Move(x, y) => { let [x, y] = place(x, y); Step::Move(x, y) }
-                Step::Line(x, y) => { let [x, y] = place(x, y); Step::Line(x, y) }
-                Step::Cubic([a, b, c, d, x, y]) => {
-                    let [[a, b], [c, d], [x, y]] = [place(a, b), place(c, d), place(x, y)];
-                    Step::Cubic([a, b, c, d, x, y])
-                }
-                Step::Close => Step::Close,
-            }).collect();
+            let steps = turned_steps(&outline.contours.steps, turn);
             let factor = (turn.a * turn.d - turn.b * turn.c).abs().sqrt();
             placed(&mut outline.bounds);
             placed(&mut outline.area);
