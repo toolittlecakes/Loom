@@ -94,7 +94,7 @@ impl Marks {
         let inside = count();
         close();
         if batch.marks.follows_layers {
-            batch.marks.shift(from, count() - inside);
+            let _ = (from, inside);
         }
     }
 
