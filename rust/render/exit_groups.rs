@@ -892,7 +892,7 @@ impl Groups {
                     && is_even
                     && !reaches_corner
                     && source.items.clone().zip(items).all(|(index, i)| match i.shape {
-                    Shape::Quad(..) | Shape::Shadow(..) | Shape::Text(..) | Shape::Image(_) | Shape::Path(..) => true,
+                    Shape::Quad(..) | Shape::Text(..) | Shape::Image(_) | Shape::Path(..) => true,
                     Shape::Group(group, _) => !matches!(group, crate::desktop::group::Group::Blur(_)),
                     Shape::Glass(_) => lens(index).is_some(),
                     ref shape => direct && shifts(shape),
@@ -1531,15 +1531,7 @@ fn stretch_by(shape: &mut Shape, factor: f64, place: &dyn Fn(f32, usize) -> f32)
             scaled(&mut image.image);
             image.radii *= factor as f32;
         }
-        Shape::Shadow(bounds, radii, shadow) => {
-            scaled(bounds);
-            *radii *= factor as f32;
-            shadow.offset.x *= factor as f32;
-            shadow.offset.y *= factor as f32;
-            shadow.blur_radius *= factor as f32;
-            shadow.spread_radius *= factor as f32;
-        }
-        Shape::Group(_, bounds) => scaled(bounds),
+        Shape::Shadow(bounds, ..) | Shape::Group(_, bounds) => scaled(bounds),
         Shape::Blend(_, bounds, radii, _) => {
             scaled(bounds);
             *radii *= factor as f32;
