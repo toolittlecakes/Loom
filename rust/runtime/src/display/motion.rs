@@ -421,6 +421,7 @@ struct Glide {
     center: Track<[f64; 2]>,
     size: Track<Lengths<2>>,
     radii: Track<Radii>,
+    turn: Track<Turn>,
     sides: Option<Box<MovingSides>>,
 }
 
@@ -432,7 +433,8 @@ impl Glide {
         });
         let radii = [start, now].map(|time| self.radii.value(time).values);
         let [dx, dy, dw, dh] = std::array::from_fn(|at| places[1][at] - places[0][at]);
-        Slid { by: [dx, dy], growth: [dw, dh], radii: Some(radii), sides: None }
+        let [old, new] = [start, now].map(|time| self.turn.value(time).offset);
+        Slid { by: [dx + new[0] - old[0], dy + new[1] - old[1]], growth: [dw, dh], radii: Some(radii), sides: None }
     }
 
     fn sides_since(&self, start: f64, now: f64) -> Option<SlidSides> {
@@ -554,8 +556,8 @@ impl ExitSlides {
             return (from + at) as u32;
         }
         let motion = page.movers.motions.get(&e).filter(|motion| motion.paint == page.movers.paint && motion.glides());
-        let Some(Motion { center, size, radii, sides, .. }) = motion.filter(|_| !page.movers.clocks.above(&page.layout.tree, e)).map(|motion| &**motion) else { return STILL };
-        let mut glide = Glide { center: *center, size: *size, radii: *radii, sides: sides.clone() };
+        let Some(Motion { center, size, radii, turn, sides, .. }) = motion.filter(|_| !page.movers.clocks.above(&page.layout.tree, e)).map(|motion| &**motion) else { return STILL };
+        let mut glide = Glide { center: *center, size: *size, radii: *radii, turn: *turn, sides: sides.clone() };
         if is_carried {
             glide.center = Track::new(glide.center.target);
         }
@@ -569,11 +571,15 @@ impl Motion {
         fn starts<T>(track: &Track<T>, now: f64) -> bool {
             track.start.as_ref().is_some_and(|(_, pace)| pace.start == now)
         }
-        starts(&self.center, now) || starts(&self.size, now) || self.sides.as_ref().is_some_and(|sides| sides.starts(now))
+        starts(&self.center, now) || starts(&self.size, now) || starts(&self.radii, now) || self.shifts() && starts(&self.turn, now) || self.sides.as_ref().is_some_and(|sides| sides.starts(now))
     }
 
     fn glides(&self) -> bool {
-        self.center.runs() || self.size.runs() || self.sides.as_ref().is_some_and(|sides| sides.runs())
+        self.center.runs() || self.size.runs() || self.radii.runs() || self.shifts() || self.sides.as_ref().is_some_and(|sides| sides.runs())
+    }
+
+    fn shifts(&self) -> bool {
+        self.turn.start.as_ref().is_some_and(|(from, _)| from.offset != self.turn.target.offset)
     }
 
     fn origin(&self) -> [f64; 2] {
