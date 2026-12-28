@@ -1787,6 +1787,16 @@ impl Groups {
                                 *bounds = super::layer::whole_pixels(*bounds, s.scale).intersect(seen.as_ref().unwrap_or(bounds));
                                 clip = *bounds;
                             }
+                            if slid.is_some() && let Shape::Group(crate::desktop::group::Group::Blur(_), bounds) = &mut shape {
+                                let mut region = super::layer::whole_pixels(*bounds, s.scale);
+                                for limit in own.iter().chain(&s.visible_clip(None)) {
+                                    region = region.intersect(limit);
+                                }
+                                if !region.is_empty() {
+                                    (*bounds, clip) = (region, region);
+                                    keep_region(&mut s.frame.items, region);
+                                }
+                            }
                             if let Shape::Path(outline, _) = &mut shape
                                 && slid.and_then(|slid| slid.sides).is_some_and(|sides| sides.rests())
                             {
@@ -2240,6 +2250,7 @@ impl Slide {
             sides: slid.sides.map(|sides| sides.scaled([size; 2])),
             turn,
             edge: slid.edge.map(|edge| edge.scaled(size)),
+            blur: slid.blur * size,
         }
     }
 }
@@ -2301,6 +2312,10 @@ fn slide(shape: &mut Shape, slid: drawing::Slid, clip: gpui::Bounds<gpui::Pixels
     if let Some(edge) = slid.edge {
         line(shape, edge);
     }
+    if slid.blur != 0. && let Shape::Group(crate::desktop::group::Group::Blur(radius), bounds) = shape {
+        *radius = (f64::from(*radius) + slid.blur).max(0.) as f32;
+        *bounds = bounds.dilate(gpui::px(crate::desktop::blur::REACH * slid.blur.max(0.) as f32));
+    }
     if let Some((factor, by)) = zoomed(slid) {
         stretch(shape, factor, |value, axis| (f64::from(value) * factor + by[axis]) as f32);
         if let Shape::Group(crate::desktop::group::Group::Blur(radius), _) = shape {
@@ -2308,6 +2323,22 @@ fn slide(shape: &mut Shape, slid: drawing::Slid, clip: gpui::Bounds<gpui::Pixels
         }
     } else if let Some(drawing::Affine { a, b, c, d, tx, ty }) = slid.turn {
         swing(shape, Affine { a, b, c, d, tx, ty });
+    }
+}
+
+fn keep_region(items: &mut [Item], region: gpui::Bounds<gpui::Pixels>) {
+    use crate::desktop::group::Group;
+    let mut inner = 0;
+    for item in items.iter_mut().rev() {
+        match &mut item.shape {
+            Shape::Group(Group::Keep { .. }, bounds) if inner == 0 => {
+                (*bounds, item.clip) = (region, region);
+                return;
+            }
+            Shape::Group(Group::Keep { .. }, _) => inner -= 1,
+            Shape::Group(group, _) => inner += group.reads(),
+            _ => {}
+        }
     }
 }
 

@@ -509,9 +509,15 @@ struct Glide {
     sides: Option<Box<MovingSides>>,
     border: Track<f64>,
     edge: Track<Tone>,
+    blur: Track<f64>,
 }
 
 impl Glide {
+    fn blurred(&self, start: f64, now: f64) -> f64 {
+        let [old, new] = [start, now].map(|time| self.blur.value(time).max(0.));
+        new - old
+    }
+
     fn edged(&self, start: f64, now: f64) -> SlidEdge {
         let [old, new] = [start, now].map(|time| self.border.value(time).max(0.));
         let color = self.edge.runs().then(|| [start, now].map(|time| self.edge.value(time).color));
@@ -579,6 +585,7 @@ impl Glide {
             sides: slid.sides.map(|sides| sides.scaled([across, down])),
             turn: slid.turn,
             edge: slid.edge.map(|edge| edge.scaled(scale)),
+            blur: slid.blur * scale,
         }
     }
 
@@ -596,6 +603,7 @@ pub struct Slid {
     pub sides: Option<SlidSides>,
     pub turn: Option<Affine>,
     pub edge: Option<SlidEdge>,
+    pub blur: f64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -627,8 +635,15 @@ struct Part {
     element: u32,
     own: u32,
     side: Option<Side>,
-    is_edge: bool,
+    look: PartLook,
     above: [u32; 2],
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum PartLook {
+    Plain,
+    Edge,
+    Blur,
 }
 
 const STILL: u32 = u32::MAX;
@@ -666,7 +681,7 @@ impl ExitSlides {
     }
 
     pub fn moved(&self, part: usize, since: f64, now: f64, bends: bool) -> Slid {
-        let Part { own, side, is_edge, above: [first, last], .. } = self.parts[part];
+        let Part { own, side, look, above: [first, last], .. } = self.parts[part];
         let glide = self.glides.get(own as usize).map(|(_, own)| own);
         let turned = |glide: &Glide| if bends || glide.unevenly().is_none() { glide.turned(since, now) } else { None };
         let mut slid = glide.map_or_else(Slid::default, |own| own.since(since, now));
@@ -679,7 +694,8 @@ impl ExitSlides {
                 Side::All => slid.sides = Some(sides),
             }
         }
-        slid.edge = glide.filter(|_| is_edge).map(|own| own.edged(since, now));
+        slid.edge = glide.filter(|_| look == PartLook::Edge).map(|own| own.edged(since, now));
+        slid.blur = glide.filter(|_| look == PartLook::Blur).map_or(0., |own| own.blurred(since, now));
         slid = glide.map_or(slid, |own| own.placed(slid, since, now));
         slid.turn = glide.and_then(turned);
         for &glide in &self.above[first as usize..last as usize] {
@@ -749,13 +765,14 @@ impl ExitSlides {
             if own != STILL || above[0] < above[1] {
                 let side = if own == STILL { None } else { page.movers.side_of(element, &commands[at..steps_end], drawn) };
                 drawn += usize::from(matches!(side, Some(Side::One(_))));
-                let is_edge = side.is_some() || match commands[at].step {
-                    super::Step::Border { stroke, .. } => {
-                        page.movers.motions.get(&element).and_then(|motion| motion.shown).is_some_and(|shown| shown.border == stroke.width)
-                    }
-                    _ => false,
+                let has_border = |width: f64| page.movers.motions.get(&element).and_then(|motion| motion.shown).is_some_and(|shown| shown.border == width);
+                let look = match commands[at].step {
+                    _ if side.is_some() => PartLook::Edge,
+                    super::Step::Border { stroke, .. } if has_border(stroke.width) => PartLook::Edge,
+                    super::Step::Group { effect: super::Effect::Blur(_), .. } => PartLook::Blur,
+                    _ => PartLook::Plain,
                 };
-                self.parts.push(Part { at: at as u32, element, own, side, is_edge, above });
+                self.parts.push(Part { at: at as u32, element, own, side, look, above });
             }
         }
         first..self.parts.len()
@@ -768,7 +785,7 @@ impl ExitSlides {
         let motion = page.movers.motions.get(&e).filter(|motion| motion.paint == page.movers.paint && motion.glides());
         let Some(motion) = motion.filter(|_| !page.movers.clocks.above(&page.layout.tree, e)) else { return STILL };
         let Motion { center, size, radii, turn, sides, border, edge, .. } = &**motion;
-        let mut glide = Glide { center: *center, size: *size, radii: *radii, turn: *turn, shows: motion.shows(), within: within(&page.layout.tree, e, turns), anchor: motion.anchor, pivot: None, sides: sides.clone(), border: *border, edge: *edge };
+        let mut glide = Glide { center: *center, size: *size, radii: *radii, turn: *turn, shows: motion.shows(), within: within(&page.layout.tree, e, turns), anchor: motion.anchor, pivot: None, sides: sides.clone(), border: *border, edge: *edge, blur: motion.softness() };
         if motion.is_free()
             && let Some(turn) = turns.iter().find(|turn| turn.element == e && turn.is_known)
             && let Some([x, y]) = turn.origin
@@ -791,11 +808,11 @@ impl Motion {
         fn starts<T>(track: &Track<T>, now: f64) -> bool {
             track.start.as_ref().is_some_and(|(_, pace)| pace.start == now)
         }
-        starts(&self.center, now) || starts(&self.size, now) || starts(&self.radii, now) || (self.shifts() || self.leans()) && starts(&self.turn, now) || starts(&self.border, now) || starts(&self.edge, now) || self.sides.as_ref().is_some_and(|sides| sides.starts(now))
+        starts(&self.center, now) || starts(&self.size, now) || starts(&self.radii, now) || (self.shifts() || self.leans()) && starts(&self.turn, now) || starts(&self.border, now) || starts(&self.edge, now) || starts(&self.blur, now) || self.sides.as_ref().is_some_and(|sides| sides.starts(now))
     }
 
     fn glides(&self) -> bool {
-        self.center.runs() || self.size.runs() || self.radii.runs() || self.shifts() || self.leans() || self.border.runs() || self.edge.runs() || self.sides.as_ref().is_some_and(|sides| sides.runs())
+        self.center.runs() || self.size.runs() || self.radii.runs() || self.shifts() || self.leans() || self.border.runs() || self.edge.runs() || self.softness().runs() || self.sides.as_ref().is_some_and(|sides| sides.runs())
     }
 
     fn shifts(&self) -> bool {
@@ -805,6 +822,11 @@ impl Motion {
             return false;
         }
         self.shows().into_iter().zip(from.into_iter().zip(to)).any(|(is_shown, (from, to))| is_shown && from != to)
+    }
+
+    fn softness(&self) -> Track<f64> {
+        let is_driven = self.playing.as_ref().is_some_and(|playing| playing.has(|channel| channel == Channel::Blur));
+        if is_driven { Track::new(self.blur.target) } else { self.blur }
     }
 
     fn leans(&self) -> bool {
