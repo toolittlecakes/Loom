@@ -443,6 +443,8 @@ ZStack(alignment: .topLeading) {
         ("a text by a scale", f'VStack(spacing: 2) {{ Text("Ab12").font(size: 15).color("#ffffff").scale(step > 0 ? 0.6 : 1).animation(0.5)\n{hint} }}'),
         ("a part by a turn", f'VStack(spacing: 2) {{ {box}.rotation(step > 0 ? 40 : 0).animation(0.5)\n{hint} }}'),
         ("a part by a scale on two axes", f'VStack(spacing: 2) {{ {box}.scale(x: step > 0 ? 0.5 : 1.2, y: step > 0 ? 1.3 : 0.8).animation(0.5)\n{hint} }}'),
+        ("a border by its width", f'VStack(spacing: 2) {{ {box}.border("#ffffff", step > 0 ? 8 : 1).animation(0.5)\n{hint} }}'),
+        ("a round border by its color", f'VStack(spacing: 2) {{ {box}.cornerRadius(9).border(step > 0 ? "#ffffff" : "#3366cc", 3).animation(0.5)\n{hint} }}'),
         ("a part by its opacity", f'VStack(spacing: 2) {{ {box}{dims}\n{hint} }}'),
         ("a part of a round card by its opacity", f'ZStack {{ {box}{dims} }}.frame(width: 90, height: 40).background("#336699").cornerRadius(14).clip()'),
     ):
