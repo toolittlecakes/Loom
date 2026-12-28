@@ -183,6 +183,19 @@ impl Capture {
     }
 
     #[cfg(test)]
+    pub(super) fn shapes(&self) -> Vec<String> {
+        let presenter = self.presenter.borrow();
+        let items = presenter.scene.as_ref().map_or(&[][..], |scene| scene.items());
+        items.iter().map(|item| match &item.shape {
+            super::Shape::Group(group, bounds) => format!("{group:?} {bounds:?}"),
+            super::Shape::Quad(bounds, ..) => format!("Quad {bounds:?}"),
+            super::Shape::Image(image) => format!("Image {:?}", image.bounds),
+            super::Shape::Masked(..) => "Masked".into(),
+            _ => "other".into(),
+        }).collect()
+    }
+
+    #[cfg(test)]
     pub(super) fn blurs_on_the_graphics_card(&self) -> usize {
         let presenter = self.presenter.borrow();
         let items = presenter.scene.as_ref().map_or(&[][..], |scene| scene.items());

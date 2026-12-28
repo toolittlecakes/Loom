@@ -920,6 +920,7 @@ fn slides(
         (!span.is_empty()).then(|| (span, Slide { motion: motion.clone(), part, since: scene.exits.time, grows, stays: false }))
     });
     let mut found: Vec<_> = found.collect();
+    println!("PROBE   slides marks {:?} spans {:?} found {:?} items {items:?} commands {:?}", batch.marks.found, batch.marks.spans(from, &scene.commands, &(source.start..source.end)), found.iter().map(|(span, _)| span.clone()).collect::<Vec<_>>(), scene.commands[source.start..source.end].iter().map(|c| format!("{:?}", c.step).chars().take(48).collect::<String>()).collect::<Vec<_>>());
     let stays = stage(|s| found.iter().any(|(span, slide)| {
         motion.unevenly(slide.part).is_some_and(|way| !s.frame.items[span.clone()].iter().all(|item| swings(&item.shape, way)))
     }));
@@ -1690,6 +1691,7 @@ impl Groups {
                             {
                                 rescale(&mut shape, factor, from.apply(x, y).into());
                             }
+                            println!("PROBE   replay {index} slid {slid:?} {}", match &shape { Shape::Group(group, _) => format!("{group:?}"), Shape::Quad(..) => "Quad".into(), Shape::Image(_) => "Image".into(), _ => "other".into() });
                             if let Some(slid) = slid {
                                 if let Shape::Path(path, _) = &mut shape
                                     && let Some(drawing::Affine { a, b, c, d, tx, ty }) = slid.turn
