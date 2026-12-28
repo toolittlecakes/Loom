@@ -1,0 +1,27 @@
+name: Gpui
+on: push
+permissions:
+  contents: read
+jobs:
+  gpui:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix: {side: [base, patch]}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - if: matrix.side == 'base'
+        run: git checkout $(cat ci-pages/base) -- $(cat ci-pages/repaired)
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb
+      - run: rustup update stable --no-self-update
+      - uses: actions/cache@v4
+        with:
+          path: |
+            Devkit/gpui/target
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: gpui-t-${{ matrix.side }}-${{ github.sha }}
+          restore-keys: gpui-t-
+      - run: xvfb-run -a cargo test --release --locked --lib --no-fail-fast --features capture
+        working-directory: Devkit/gpui
