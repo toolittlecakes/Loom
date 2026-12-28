@@ -82,10 +82,11 @@ fn draw(
                 transform,
                 emit,
             );
-            if group.blur > 0. {
-                host::soft::loom_blur_end(group.blur as f32);
-            }
+            let blurred = group.blur <= 0. || host::soft::loom_blur_end(group.blur as f32);
             result?;
+            if !blurred {
+                return Err(Error::Effect);
+            }
         }
         from = from.max(last);
         index = group.next;

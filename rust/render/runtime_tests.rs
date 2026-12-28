@@ -2016,6 +2016,14 @@ fn views_that_leave_one_after_the_other_keep_the_order_of_the_page() {
 fn a_view_that_leaves_with_a_blur_too_weak_to_draw_is_sharp() {
     let page = "4c4f4f4d06000800056669727374067365636f6e6407236666303030300e7c666164652f312f6c696e65617207233030303066660a746f704c656164696e67137374727563747572616c416e696d6174696f6e01010700020102020200020101000101010007110004110005030a0003280b000328330005040013000001000f00012601000101110004110005050a0003280b000328330005040013000001030f00012601010104020003020005060a0003500b0003500202050600000800030000";
     let page = page.replace("0e7c666164652f312f6c696e656172", "147c666164652f312f6c696e6561722b626c757238");
+    for now in [1.0001, 1.001, 1.01, 1.02, 1.05, 1.1, 1.5, 1.9, 1.999] {
+        for slots in [&[0, 1][..], &[0], &[1]] {
+            let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| leaving_pixels(&page, &[(1., slots), (now, &[])], [1, 5])));
+            eprintln!("PROBE {now} {slots:?} {got:?}");
+        }
+    }
+    panic!("PROBE end");
+    #[allow(unreachable_code)]
     let [shown, _, leaving] = leaving_pixels(&page, &[(1., &[0, 1]), (1.001, &[])], [5, 5])[..] else { panic!() };
     assert!(shown.iter().zip(leaving).all(|(a, b)| a.abs_diff(b) <= 1), "{shown:?} {leaving:?}");
 }
