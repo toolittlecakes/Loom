@@ -1,0 +1,33 @@
+W = '.frame(width: 160, height: 100).background("#242424")'
+BOX = 'Rect().fill("#cc6633").frame(width: 44, height: 36)'
+STILL = 'Rect().fill("#33cc66").frame(width: 20, height: 20)'
+go, move = ({"handle": {"name": n, "args": []}} for n in ("go", "move"))
+GLIDE = [go, {"advance": 600}, move, {"advance": 100}, go, {"advance": 90}, {"advance": 60}, {"advance": 700}]
+BACK = [go, {"advance": 600}, move, {"advance": 600}, move, {"advance": 100}, go, {"advance": 90}, {"advance": 60}, {"advance": 700}]
+FAR = "state far = false\non move() { far = !far }\n"
+A = '.animation(0.5)'
+def on(view, t="|fade/0.4", steps=GLIDE): return (FAR + f'ZStack {{ if on {{ {view}.transition("{t}").animation(0.4) }} {STILL}.offset(x: 60, y: 30) }}{W}\n', steps)
+P = {}
+R = '.cornerRadius(10)'
+BO, CO, BL = '.border("#ffffff", far ? 6 : 1)', '.border(far ? "#ffffff" : "#3366cc", 3)', '.blur(far ? 6 : 1)'
+HOW = {"border": BO, "border thinner": '.border("#ffffff", far ? 1 : 8)', "border colour": CO, "border from nothing": '.border("#ffffff", far ? 6 : 0)', "border both": '.border(far ? "#ffffff" : "#3366cc", far ? 6 : 2)',
+ "round border": R + BO, "round border colour": R + CO, "border and radius": '.cornerRadius(far ? 16 : 2)' + BO, "border and offset": BO + '.offset(y: far ? 14 : 0)', "border and scale": BO + '.scale(far ? 0.6 : 1)', "border and turn": BO + '.rotation(far ? 40 : 10)', "see-through border": '.border("#ffffff80", far ? 6 : 1)',
+ "blur": BL, "blur from nothing": '.blur(far ? 6 : 0)', "blur to nothing": '.blur(far ? 0 : 6)', "round blur": R + BL, "blur and offset": BL + '.offset(y: far ? 14 : 0)', "blur and scale": BL + '.scale(far ? 0.6 : 1)', "blur and opacity": BL + '.opacity(far ? 0.4 : 1)'}
+for n, m in HOW.items():
+    b = BOX + m + A
+    P[f"{n} of the view itself"] = on(b)
+    P[f"{n} of a part"] = on(f'HStack(spacing: 6) {{ {b} {STILL} }}')
+WHAT = {"text": 'Text("Ab12").font(size: 15).color("#ffffff")', "group": f'VStack(spacing: 2) {{ {STILL} {BOX} }}', "circle": 'Circle().fill("#cc33cc").frame(width: 32, height: 32)', "gradient": 'Rect().gradient(colors: ["#ff0000", "#0000ff"], angle: 90).frame(width: 44, height: 36)', "clip": f'ZStack {{ {BOX} }}.frame(width: 40, height: 40).background("#336699").cornerRadius(12).clip()', "card": f'ZStack {{ {STILL} }}.frame(width: 50, height: 40).background("#336699")', "path": 'Path("M2 2 L30 6 L16 28 Z").fill("#cc33cc").frame(width: 32, height: 32)'}
+for n, v in WHAT.items():
+    P[f"{n} with a border"] = on(f'HStack(spacing: 6) {{ {v}{BO}{A} {STILL} }}'); P[f"{n} with a blur"] = on(f'HStack(spacing: 6) {{ {v}{BL}{A} {STILL} }}')
+    P[f"{n} with a border colour"] = on(f'HStack(spacing: 6) {{ {v}{CO}{A} {STILL} }}')
+for t in ("|shrink", "|slideLeft/0.4", "|blur/0.4"):
+    P["border in a view with " + t] = on(f'HStack(spacing: 6) {{ {BOX}{BO}{A} {STILL} }}', t); P["blur in a view with " + t] = on(f'HStack(spacing: 6) {{ {BOX}{BL}{A} {STILL} }}', t)
+P["border back"] = on(f'HStack(spacing: 6) {{ {BOX}{BO}{A} {STILL} }}', steps=BACK); P["blur back"] = on(f'HStack(spacing: 6) {{ {BOX}{BL}{A} {STILL} }}', steps=BACK)
+P["border over a round clip"] = on(f'ZStack {{ {BOX}{BO}{A} }}.frame(width: 50, height: 42).background("#336699").cornerRadius(12).clip()')
+PAGES = P
+D = '.border("#ffffff", width: far ? 6 : 2, dash: [6, 3])'
+P["dashed border of a part"] = on(f'HStack(spacing: 6) {{ {BOX}{D}{A} {STILL} }}')
+P["border between pixels"] = on(f'HStack(spacing: 6) {{ {BOX.replace("44", "43.5").replace("36", "35.5")}{BO}{A} {STILL} }}')
+
+PAGES = dict(list(PAGES.items())[2::3])
