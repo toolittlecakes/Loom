@@ -1229,8 +1229,7 @@ impl Groups {
                             && source.matched.is_empty() && source.arrivals.is_empty() && source.joined.is_empty()
                             && source.sweeps.is_empty() =>
                     {
-                        let closing = source.dimmed(source.items.end - 1, sample.time).1.unwrap_or(1.);
-                        (body, opacity * f64::from(1. - color.a) * closing)
+                        (body, opacity * f64::from(1. - color.a))
                     }
                     _ => (items, opacity),
                 };
