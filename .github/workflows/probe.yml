@@ -1,0 +1,14 @@
+name: Probe
+on: push
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update
+      - uses: actions/cache@v4
+        with: {path: rust/target, key: "probe-${{ github.sha }}", restore-keys: probe-}
+      - run: cargo test --release --locked -p loom-render --test runtime probe_ -- --nocapture
+        working-directory: rust

@@ -9780,3 +9780,8 @@ Rect()
         .count();
     assert!(diff > 0);
 }
+
+#[test]
+fn probe_slide_session() {
+    a_search_field_of_a_new_page_does_not_go_on_with_the_slide_of_the_last_one();
+}
