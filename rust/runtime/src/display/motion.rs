@@ -447,6 +447,7 @@ struct Lean {
     element: u32,
     origin: Option<[f64; 2]>,
     whole: Affine,
+    is_known: bool,
 }
 
 fn within(tree: &Tree, e: u32, turns: &[Lean]) -> Affine {
@@ -484,6 +485,15 @@ impl Glide {
         let [x, y] = [pivot[0] + by.tx, pivot[1] + by.ty];
         let turn = self.within.inverse()?.then(old.linear().inverse()?).then(new.linear()).then(self.within);
         Some(Affine::moved(-x, -y).then(turn).then(Affine::moved(x, y)))
+    }
+
+    fn unevenly(&self) -> Option<bool> {
+        let (from, to) = (self.turn.start?.0, self.turn.target);
+        let ([left, up], [right, down]) = (from.scale, to.scale);
+        if self.pivot.is_none() || from.angle == to.angle && left * down == up * right && left * right >= 0. && up * down >= 0. {
+            return None;
+        }
+        Some(from.angle == 0. && to.angle == 0. && [left, up, right, down].iter().all(|side| *side > 0.) && self.within.b == 0. && self.within.c == 0.)
     }
 
     fn carried(&self, start: f64, now: f64) -> Affine {
@@ -575,7 +585,18 @@ impl ExitSlides {
         Some(parts.start + found)
     }
 
+    pub fn unevenly(&self, part: usize) -> Option<bool> {
+        let Part { own, above: [first, last], .. } = self.parts[part];
+        let above = &self.above[first as usize..last as usize];
+        let chain = std::iter::once(&own).chain(above).filter_map(|&at| self.glides.get(at as usize)?.1.unevenly());
+        chain.reduce(|straight, next| straight && next)
+    }
+
     pub fn at(&self, part: usize, since: f64, now: f64) -> Slid {
+        self.moved(part, since, now, true)
+    }
+
+    pub fn moved(&self, part: usize, since: f64, now: f64, turns: bool) -> Slid {
         let Part { own, side, above: [first, last], .. } = self.parts[part];
         let glide = self.glides.get(own as usize).map(|(_, own)| own);
         let mut slid = glide.map_or_else(Slid::default, |own| own.since(since, now));
@@ -589,7 +610,7 @@ impl ExitSlides {
             }
         }
         slid = glide.map_or(slid, |own| own.placed(slid, since, now));
-        slid.turn = glide.and_then(|own| own.turned(since, now));
+        slid.turn = glide.filter(|_| turns).and_then(|own| own.turned(since, now));
         for &glide in &self.above[first as usize..last as usize] {
             let glide = &self.glides[glide as usize].1;
             let above = glide.placed(glide.since(since, now), since, now);
@@ -597,7 +618,7 @@ impl ExitSlides {
                 Some(turn) => *turn = turn.then(Affine::moved(above.by[0], above.by[1])),
                 None => slid.by = std::array::from_fn(|axis| slid.by[axis] + above.by[axis]),
             }
-            if let Some(next) = glide.turned(since, now) {
+            if turns && let Some(next) = glide.turned(since, now) {
                 slid.turn = Some(slid.turn.map_or(next, |turn| turn.then(next)));
             }
         }
@@ -624,7 +645,7 @@ impl ExitSlides {
         let (mut last, mut under) = (NIL, None);
         let (mut own, mut above) = (STILL, [0; 2]);
         let (mut drawn, steps_end) = (0, steps.end);
-        let mut turns: Vec<Lean> = Vec::new();
+        let (mut turns, mut known_after): (Vec<Lean>, usize) = Default::default();
         for at in steps {
             while turns.last().is_some_and(|turn| turn.end <= at) {
                 turns.pop();
@@ -632,7 +653,9 @@ impl ExitSlides {
             if let super::Step::Group { effect: super::Effect::Transform(t), end } = commands[at].step {
                 let origin = origins.binary_search_by_key(&at, |&(at, _)| at).ok().map(|index| origins[index].1);
                 let whole = turns.last().map_or(t, |outer| t.then(outer.whole));
-                turns.push(Lean { end: end as usize, element: commands[at].element, origin, whole });
+                turns.push(Lean { end: end as usize, element: commands[at].element, origin, whole, is_known: known_after <= at });
+            } else if let super::Step::Group { effect: super::Effect::Replicate { .. } | super::Effect::Replica { .. } | super::Effect::Project { .. }, end } = commands[at].step {
+                known_after = known_after.max(end as usize);
             }
             let element = commands[at].element;
             if last != element {
@@ -670,7 +693,7 @@ impl ExitSlides {
         let Motion { center, size, radii, turn, sides, .. } = &**motion;
         let mut glide = Glide { center: *center, size: *size, radii: *radii, turn: *turn, shows: motion.shows(), within: within(&page.layout.tree, e, turns), anchor: motion.anchor, pivot: None, sides: sides.clone() };
         if motion.is_free()
-            && let Some(turn) = turns.iter().find(|turn| turn.element == e)
+            && let Some(turn) = turns.iter().find(|turn| turn.element == e && turn.is_known)
             && let Some([x, y]) = turn.origin
             && let Some(Frame { width, height, .. }) = motion.shown.map(|shown| shown.frame)
         {

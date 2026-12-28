@@ -56,7 +56,7 @@ impl Union {
         let motion = &scene.exits.slides;
         let slide = |pane: &Pane| {
             let part = pane.commands.clone().find_map(|at| motion.find(source.slides.clone(), at))?;
-            Some(Slide { motion: motion.clone(), part, since: scene.exits.time, grows: false })
+            Some(Slide { motion: motion.clone(), part, since: scene.exits.time, grows: false, stays: false })
         };
         self.panes.iter().map(slide).collect()
     }
@@ -641,6 +641,7 @@ struct Slide {
     part: usize,
     since: f64,
     grows: bool,
+    stays: bool,
 }
 
 #[derive(Default)]
@@ -844,9 +845,27 @@ fn slides(
         let part = motion.find(source.slides.clone(), at)?;
         let grows = !matches!(scene.commands[at].step, drawing::Step::Control { .. } | drawing::Step::Content(drawing::Op::Text { .. }));
         let span = span.start.max(items.start)..span.end.min(items.end);
-        (!span.is_empty()).then(|| (span, Slide { motion: motion.clone(), part, since: scene.exits.time, grows }))
+        (!span.is_empty()).then(|| (span, Slide { motion: motion.clone(), part, since: scene.exits.time, grows, stays: false }))
     });
-    found.collect()
+    let mut found: Vec<_> = found.collect();
+    let stays = stage(|s| found.iter().any(|(span, slide)| {
+        motion.unevenly(slide.part).is_some_and(|straight| !s.frame.items[span.clone()].iter().all(|item| swings(&item.shape, straight)))
+    }));
+    if stays {
+        for (_, slide) in &mut found {
+            slide.stays = motion.unevenly(slide.part).is_some();
+        }
+    }
+    found
+}
+
+fn swings(shape: &Shape, straight: bool) -> bool {
+    match shape {
+        Shape::Path(..) | Shape::Group(..) | Shape::Turned(_) | Shape::Glass(_) | Shape::Quad(_, _, super::super::Fill::FadeSheet { .. }, ..) => true,
+        Shape::Quad(..) | Shape::Image(_) => straight,
+        Shape::Masked(inner, _) => swings(inner, straight),
+        _ => false,
+    }
 }
 
 pub(super) fn open(batch: &mut Batch<'_>, space: Affine, shell: drawing::Shell) -> Option<usize> {
@@ -949,7 +968,7 @@ fn moving_cuts(
     let found = batch.marks.cuts.get(from..).unwrap_or_default().iter().filter(|cut| (source.start..source.end).contains(&cut.at));
     let cuts: Vec<_> = found.filter_map(|cut| {
         let span = cut.items.start.max(items.start)..cut.items.end.min(items.end);
-        let slide = || Some(Slide { motion: motion.clone(), part: motion.find(source.slides.clone(), cut.at)?, since: scene.exits.time, grows: true });
+        let slide = || Some(Slide { motion: motion.clone(), part: motion.find(source.slides.clone(), cut.at)?, since: scene.exits.time, grows: true, stays: false });
         (!span.is_empty()).then(|| (span, cut.clone(), slide()))
     }).collect();
     if cuts.iter().any(|(.., slide)| slide.is_some()) { cuts } else { Vec::new() }
@@ -2050,7 +2069,7 @@ impl Source {
 
 impl Slide {
     fn at(&self, time: f64, space: Affine) -> drawing::Slid {
-        let slid = self.motion.at(self.part, self.since, time);
+        let slid = self.motion.moved(self.part, self.since, time, !self.stays);
         let size = space.a;
         let by = slid.by.map(|side| side * size);
         let turn = slid.turn.map(|t| drawing::Affine {
@@ -2162,6 +2181,10 @@ fn swing(shape: &mut Shape, turn: Affine) {
             restyle(outline, factor, &steps);
         }
         Shape::Quad(bounds, ..) if turn.b.abs() < 1e-9 && turn.c.abs() < 1e-9 => placed(bounds),
+        Shape::Image(image) => {
+            placed(&mut image.bounds);
+            placed(&mut image.image);
+        }
         Shape::Group(_, bounds) => placed(bounds),
         Shape::Masked(inner, clips) => {
             swing(inner, turn);
@@ -3187,7 +3210,7 @@ mod tests {
         };
         let shown = replay(image, [[0.; 2]; 2], |source, shown| {
             source.id = sample.id;
-            source.slides = vec![(0..1, Slide { motion, part, since: 1., grows: true })];
+            source.slides = vec![(0..1, Slide { motion, part, since: 1., grows: true, stays: false })];
             *shown = sample;
         });
         let [Item { shape: Shape::Image(image), .. }] = &shown.items[..] else { panic!("expected only the picture") };
