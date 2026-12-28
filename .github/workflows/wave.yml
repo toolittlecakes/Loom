@@ -1,0 +1,17 @@
+name: Wave
+on: push
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: ref/Loom, fetch-depth: 1}
+      - run: sudo apt-get update -q && sudo apt-get install -yq imagemagick libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb
+      - run: rustup update stable --no-self-update; swift --version
+      - run: python3 ci-pages/linux_patch.py && bash ci-pages/recorder.sh
+        working-directory: ref/Loom
+      - uses: actions/upload-artifact@v4
+        with: {name: recorder, path: ref/recorder.tgz, compression-level: 0, retention-days: 90}
