@@ -273,7 +273,15 @@ impl Stage {
         true
     }
 
-    fn close(&mut self, opacity: f32, records_fade: bool, group: impl FnOnce(bool) -> Option<Group>) -> bool {
+    pub(super) fn open_fade(&mut self) -> bool {
+        let opens = self.depth() < MAX_DEPTH;
+        if opens {
+            self.layering.fades.push(self.frame.items.len());
+        }
+        opens
+    }
+
+    pub(super) fn close(&mut self, opacity: f32, records_fade: bool, group: impl FnOnce(bool) -> Option<Group>) -> bool {
         let Some(start) = self.layering.fades.pop() else { return false };
         let is_valid = opacity > 0. && opacity <= 1.;
         if start >= self.frame.items.len() {
@@ -292,10 +300,7 @@ impl Stage {
             && let Some(color) = self.plain(start, &area)
         {
             let color = Hsla { a: 1. - opacity, ..color };
-            let fill = if records_fade && self.clips.last().is_some_and(|outer| {
-                area.left() <= outer.left() || area.top() <= outer.top()
-                    || area.right() >= outer.right() || area.bottom() >= outer.bottom()
-            }) {
+            let fill = if records_fade {
                 Fill::FadeSheet { color, children: (self.frame.items.len() - start) as u32 }
             } else {
                 Fill::Solid(color)
@@ -342,13 +347,7 @@ impl Stage {
 
 #[ffi_export]
 pub fn loom_fade_begin() -> bool {
-    stage(|s| {
-        let opens = s.depth() < MAX_DEPTH;
-        if opens {
-            s.layering.fades.push(s.frame.items.len());
-        }
-        opens
-    })
+    stage(Stage::open_fade)
 }
 
 #[ffi_export]

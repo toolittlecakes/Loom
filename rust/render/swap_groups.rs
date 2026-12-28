@@ -1,7 +1,7 @@
 use super::super::{Frame as Recorded, Shape};
 use super::{
     Batch, Error, Item,
-    exit_groups::{adjust_opacity, copy_shape},
+    exit_groups::{adjust_opacity, copy_shape, fit_sheet},
     layer, soft, stage,
 };
 use gpui::{Bounds, Pixels, Point, px};
@@ -308,8 +308,10 @@ impl Picture {
         let mut record = Recorded::default();
         let mut add = |from: &Recorded, items: Range<usize>, base: usize, hidden: &[Part], by: [f64; 2], share: f64| {
             let by = Point { x: px(by[0] as f32), y: px(by[1] as f32) };
+            let mut skipped = Vec::new();
             for at in items {
                 if hidden.iter().any(|part| part.guarded && part.items.contains(&at)) {
+                    skipped.push(at);
                     continue;
                 }
                 let item = from.items.get(base + at).ok_or(Error::Index)?;
@@ -317,6 +319,7 @@ impl Picture {
                 if share != 1. {
                     adjust_opacity(&mut shape, &mut record.stops, share);
                 }
+                fit_sheet(&mut shape, at, &skipped);
                 record.items.push(Item { clip: item.clip + by, shape, curve: item.curve });
             }
             Ok::<_, Error>(())
@@ -459,7 +462,8 @@ impl Picture {
             let Some(outer) = s.visible_clip(None) else {
                 return true;
             };
-            for item in items {
+            let mut skipped = Vec::new();
+            for (at, item) in items.iter().enumerate() {
                 let Ok(mut shape) = copy_shape(&item.shape, &self.record, &mut s.frame, 0, by, s.scale)
                 else {
                     return false;
@@ -468,7 +472,10 @@ impl Picture {
                     return false;
                 }
                 let clip = (item.clip + by).intersect(&outer);
-                if !clip.is_empty() {
+                if clip.is_empty() {
+                    skipped.push(at);
+                } else {
+                    fit_sheet(&mut shape, at, &skipped);
                     s.frame.items.push(Item {
                         clip,
                         shape,
