@@ -629,9 +629,7 @@ impl ExitSlides {
             while turns.last().is_some_and(|turn| turn.end <= at) {
                 turns.pop();
             }
-            if let super::Step::Group { effect: super::Effect::Transform(t), end } = commands[at].step
-                && [t.a, t.b, t.c, t.d] != [1., 0., 0., 1.]
-            {
+            if let super::Step::Group { effect: super::Effect::Transform(t), end } = commands[at].step {
                 let origin = origins.binary_search_by_key(&at, |&(at, _)| at).ok().map(|index| origins[index].1);
                 let whole = turns.last().map_or(t, |outer| t.then(outer.whole));
                 turns.push(Lean { end: end as usize, element: commands[at].element, origin, whole });
@@ -679,7 +677,7 @@ impl ExitSlides {
             let place = Affine::moved(x + motion.anchor[0] * width, y + motion.anchor[1] * height).then(turn.whole);
             glide.pivot = Some([place.tx, place.ty]);
         }
-        self.is_turned |= !turns.is_empty();
+        self.is_turned |= motion.leans() || turns.last().is_some_and(|Lean { whole: Affine { a, b, c, d, .. }, .. }| [*a, *b, *c, *d] != [1., 0., 0., 1.]);
         if is_carried {
             glide.center = Track::new(glide.center.target);
         }
