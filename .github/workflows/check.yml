@@ -1,0 +1,23 @@
+name: Check
+on: push
+permissions:
+  contents: read
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update
+      - uses: actions/cache@v4
+        with: {path: rust/target, key: "check-l-${{ github.sha }}", restore-keys: check-l-}
+      - run: cargo test --release --no-fail-fast --locked -p loom-runtime -p loom-render
+        working-directory: rust
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update
+      - uses: actions/cache@v4
+        with: {path: rust/target, key: "check-m-${{ github.sha }}", restore-keys: check-m-}
+      - run: cargo test --release --locked -p loom-bridge
+        working-directory: rust
