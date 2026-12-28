@@ -621,6 +621,9 @@ impl Cut {
         let Frame { x, y, width, height } = self.frame;
         let ([width, height], radii) = grown(slid, [width, height], self.radii);
         let mut frame = Frame { x: x + slid.by[0], y: y + slid.by[1], width, height };
+        if let Some((factor, [x, y])) = zoomed(slid) {
+            frame = Frame { x: frame.x * factor + x, y: frame.y * factor + y, width: width * factor, height: height * factor };
+        }
         if radii != [0.; 4] {
             frame = loom_render::geometry::Edges::frame(frame).device(scale, false).points(scale);
         }
@@ -1469,9 +1472,9 @@ impl Groups {
                             let slid = slides
                                 .peek()
                                 .filter(|(span, _)| geometry.is_none() && span.contains(&index))
-                                .map(|(_, slide)| slide.at(sample.time, from.a));
+                                .map(|(_, slide)| slide.at(sample.time, from));
                             let masks_only = masks.iter().any(|part| part.contains(&local));
-                            let own = source.clip(index, &item.clip, slid.map_or([0.; 2], |slid| slid.by), sample.time, f64::from(s.scale))
+                            let own = source.clip(index, &item.clip, slid.unwrap_or_default(), sample.time, f64::from(s.scale))
                                 .filter(|_| geometry.is_none());
                             let within = own.unwrap_or_else(|| if repositions || transformed { source.freed(&item.clip) } else { item.clip });
                             if cuts_anew && !masks_only && let Some(whole) = whole(index) {
@@ -1549,7 +1552,10 @@ impl Groups {
                                 rescale(&mut shape, factor, from.apply(x, y).into());
                             }
                             if let Some(slid) = slid {
-                                slide(&mut shape, slid);
+                                slide(&mut shape, slid, within);
+                                if slid.turn.is_some() && let Shape::Text(_, _, _, _, scale, zooms, ..) = &mut shape {
+                                    *zooms = s.zooms(*scale);
+                                }
                             }
                             if let Some((factor, center)) = zoom {
                                 rescale(&mut shape, factor, center);
@@ -1565,10 +1571,12 @@ impl Groups {
                                 let factor = opacity * fade;
                                 if factor != 1. || scales || slid.is_some() || kept.slides.iter().any(Option::is_some) {
                                     let shift = |pane: usize| {
-                                        let slid = match kept.slides.get(pane) {
-                                            Some(slide) => slide.as_ref().map(|slide| slide.at(sample.time, from.a)),
+                                        let around = kept.lens.union.as_ref().and_then(|union| union.panes.get(pane)).map_or(kept.lens.frame, |pane| pane.frame);
+                                        let center = [around.x + around.width / 2., around.y + around.height / 2.].map(|side| side * kept.lens.zoom);
+                                        let slid = shifted(match kept.slides.get(pane) {
+                                            Some(slide) => slide.as_ref().map(|slide| slide.at(sample.time, from)),
                                             None => slid,
-                                        }.unwrap_or_default().by;
+                                        }.unwrap_or_default(), center);
                                         [by[0] + slid[0] * scale, by[1] + slid[1] * scale]
                                     };
                                     let Some(bytes) = kept.lens.program_at(factor, scale, shift) else {
@@ -2015,7 +2023,7 @@ impl Source {
         gpui::Bounds::from_corners(gpui::point(left, top), gpui::point(right, bottom))
     }
 
-    fn clip(&self, index: usize, clip: &gpui::Bounds<gpui::Pixels>, by: [f64; 2], time: f64, scale: f64) -> Option<gpui::Bounds<gpui::Pixels>> {
+    fn clip(&self, index: usize, clip: &gpui::Bounds<gpui::Pixels>, slid: drawing::Slid, time: f64, scale: f64) -> Option<gpui::Bounds<gpui::Pixels>> {
         let mut kept = sides(clip);
         let cuts: Vec<_> = self.cuts.iter().filter(|(span, cut, _)| span.contains(&index) && cut.holds(kept, scale)).collect();
         cuts.iter().find(|(.., slide)| slide.is_some())?;
@@ -2025,11 +2033,14 @@ impl Source {
             if cuts.iter().any(|(_, cut, _)| is_near(cut.sides(Default::default(), scale)[at], *side)) {
                 *side = outer[at];
             } else if !is_near(outer[at], *side) {
-                *side += by[at % 2] as f32;
+                *side += slid.by[at % 2] as f32;
+                if let Some((factor, by)) = zoomed(slid) {
+                    *side = (f64::from(*side) * factor + by[at % 2]) as f32;
+                }
             }
         }
         for (_, cut, slide) in &cuts {
-            let now = cut.sides(slide.as_ref().map(|slide| slide.at(time, self.space.a)).unwrap_or_default(), scale);
+            let now = cut.sides(slide.as_ref().map(|slide| slide.at(time, self.space)).unwrap_or_default(), scale);
             kept = std::array::from_fn(|at| if at < 2 { kept[at].max(now[at]) } else { kept[at].min(now[at]) });
         }
         let [left, top, right, bottom] = kept.map(gpui::px);
@@ -2038,22 +2049,53 @@ impl Source {
 }
 
 impl Slide {
-    fn at(&self, time: f64, size: f64) -> drawing::Slid {
+    fn at(&self, time: f64, space: Affine) -> drawing::Slid {
         let slid = self.motion.at(self.part, self.since, time);
+        let size = space.a;
         let by = slid.by.map(|side| side * size);
+        let turn = slid.turn.map(|t| drawing::Affine {
+            tx: t.tx * size + space.tx - space.tx * t.a - space.ty * t.c,
+            ty: t.ty * size + space.ty - space.tx * t.b - space.ty * t.d,
+            ..t
+        });
         if !self.grows {
-            return drawing::Slid { by, ..Default::default() };
+            return drawing::Slid { by, turn, ..Default::default() };
         }
         drawing::Slid {
             by,
             growth: slid.growth.map(|side| side * size),
             radii: slid.radii.map(|radii| radii.map(|corners| corners.map(|radius| radius * size))),
             sides: slid.sides.map(|sides| sides.scaled([size; 2])),
+            turn,
         }
     }
 }
 
-fn slide(shape: &mut Shape, slid: drawing::Slid) {
+fn zoomed(slid: drawing::Slid) -> Option<(f64, [f64; 2])> {
+    let drawing::Affine { a, b, c, d, tx, ty } = slid.turn?;
+    (b.abs() < 1e-9 && c.abs() < 1e-9 && (a - d).abs() < 1e-9 && a >= 0.).then_some((a, [tx, ty]))
+}
+
+fn shifted(slid: drawing::Slid, [x, y]: [f64; 2]) -> [f64; 2] {
+    let by = drawing::Affine::moved(x + slid.by[0], y + slid.by[1]);
+    let by = slid.turn.map_or(by, |turn| by.then(turn));
+    [by.tx - x, by.ty - y]
+}
+
+fn lean(turned: &Rc<crate::desktop::turn::Turned>, slid: drawing::Slid, clip: gpui::Bounds<gpui::Pixels>) -> Rc<crate::desktop::turn::Turned> {
+    let t = slid.turn.unwrap_or_else(|| drawing::Affine::moved(0., 0.));
+    let turn = drawing::Affine::moved(slid.by[0], slid.by[1]).then(t);
+    let place = turned.place.then([turn.a, turn.b, turn.c, turn.d, turn.tx, turn.ty].map(|v| v as f32));
+    Rc::new(crate::desktop::turn::Turned::new(turned.id, place, turned.picture.clone(), turned.clips.clone(), turned.opacity, clip))
+}
+
+fn slide(shape: &mut Shape, slid: drawing::Slid, clip: gpui::Bounds<gpui::Pixels>) {
+    if let Shape::Turned(turned) = shape {
+        if slid.growth == [0.; 2] {
+            *turned = lean(turned, slid, clip);
+        }
+        return;
+    }
     if !shifts(shape) {
         return;
     }
@@ -2082,6 +2124,9 @@ fn slide(shape: &mut Shape, slid: drawing::Slid) {
             }
         }
         _ => {}
+    }
+    if let Some((factor, by)) = zoomed(slid) {
+        stretch(shape, factor, |value, axis| (f64::from(value) * factor + by[axis]) as f32);
     }
 }
 
@@ -2141,6 +2186,11 @@ fn slide_drop(drop: &mut super::scene_batch::Frost, slid: drawing::Slid) {
     let ([width, height], radii) = grown(slid, [own.frame.width, own.frame.height], own.radii.map(f64::from));
     own.frame = Frame { x: own.frame.x + slid.by[0], y: own.frame.y + slid.by[1], width, height };
     own.radii = radii.map(|radius| radius as _);
+    if let Some((factor, [x, y])) = zoomed(slid) {
+        own.frame = Frame { x: own.frame.x * factor + x, y: own.frame.y * factor + y, width: width * factor, height: height * factor };
+        own.radii = own.radii.map(|radius| (f64::from(radius) * factor) as _);
+        (drop.edge, drop.blur) = (drop.edge * factor, drop.blur * factor);
+    }
 }
 
 fn grown(slid: drawing::Slid, size: [f64; 2], radii: [f64; 4]) -> ([f64; 2], [f64; 4]) {
@@ -2988,19 +3038,19 @@ mod tests {
         let quad = |bounds, radius: f32| {
             Shape::Quad(bounds, Corners::all(px(radius)), super::super::super::Fill::Solid(gpui::red()), Default::default(), Default::default())
         };
-        let slid = drawing::Slid { by: [3., -2.], growth: [4., 6.], radii: Some([[20.; 4], [20.; 4]]), sides: None };
+        let slid = drawing::Slid { by: [3., -2.], growth: [4., 6.], radii: Some([[20.; 4], [20.; 4]]), ..Default::default() };
         for radius in [8., 4.] {
             let mut shape = quad(bounds(10., 20., 40., 20.), radius);
-            slide(&mut shape, slid);
+            slide(&mut shape, slid, Default::default());
             let Shape::Quad(place, radii, ..) = shape else { panic!() };
             assert_eq!(place, bounds(13., 18., 44., 26.));
             assert_eq!(radii, Corners::all(px(radius)));
         }
         let mut capsule = quad(bounds(10., 20., 40., 20.), 10.);
-        slide(&mut capsule, slid);
+        slide(&mut capsule, slid, Default::default());
         assert!(matches!(capsule, Shape::Quad(_, radii, ..) if radii == Corners::all(px(13.))));
         let mut text = Shape::Text(7, 0, 5., 9., 1., false, 1., None);
-        slide(&mut text, slid);
+        slide(&mut text, slid, Default::default());
         assert!(matches!(text, Shape::Text(7, 0, x, y, ..) if (x, y) == (8., 7.)));
     }
 
