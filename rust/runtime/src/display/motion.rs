@@ -1048,6 +1048,11 @@ impl Movers {
         (playing.has(|c| c == channel) && !self.clocks.above(tree, e)).then(|| playing.clone())
     }
 
+    pub(super) fn opacity_track(&self, tree: &Tree, e: u32) -> Option<Track<f64>> {
+        let motion = self.motions.get(&e).filter(|motion| motion.paint == self.paint)?;
+        (motion.opacity.runs() && motion.playing.is_none() && !self.clocks.above(tree, e)).then_some(motion.opacity)
+    }
+
     #[inline]
     pub(super) fn moving_center(&self, tree: &Tree, e: u32) -> Option<Track<[f64; 2]>> {
         let motion = self.motions.get(&e).filter(|motion| motion.paint == self.paint)?;

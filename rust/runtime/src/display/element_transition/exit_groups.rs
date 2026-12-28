@@ -2,7 +2,7 @@ use super::{Departure, ExitStyle, FRAME, Grid, InstanceId, Kind, NIL, PageLayout
 use crate::display::{
     ExitColor, ExitOpacity, ExitSlides, MaskKind, Op, Rgba, Turn,
     affine::Affine,
-    keyframes::{Channel, ExitScale, Playing},
+    keyframes::{Channel, ExitScale, Fading, Playing},
     motion::{ExitGeometry, Track},
 };
 use crate::{
@@ -402,7 +402,13 @@ impl PageLayout {
         if self.movers.motions.is_empty() {
             return None;
         }
-        let leaf = commands.last()?;
+        let (outer, leaf) = (commands.first()?, commands.last()?);
+        let mut own = commands.iter().take_while(|command| matches!(command.step, Step::Group { .. }) && command.element == outer.element);
+        if own.any(|command| matches!(command.step, Step::Group { effect: Effect::Opacity(_), .. }))
+            && let Some(track) = self.movers.opacity_track(&self.layout.tree, outer.element)
+        {
+            return ExitOpacity::capture(Fading::Eased(track), time);
+        }
         if !matches!(leaf.step, Step::Fill { .. } | Step::Content(_)) {
             return None;
         }
@@ -420,7 +426,7 @@ impl PageLayout {
         {
             return None;
         }
-        ExitOpacity::capture(track, time)
+        ExitOpacity::capture(Fading::Keys(track), time)
     }
 
     fn exit_color(&self, commands: &[Command], time: f64) -> Option<ExitColor> {
