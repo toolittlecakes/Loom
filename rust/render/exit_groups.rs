@@ -2127,7 +2127,65 @@ fn slide(shape: &mut Shape, slid: drawing::Slid, clip: gpui::Bounds<gpui::Pixels
     }
     if let Some((factor, by)) = zoomed(slid) {
         stretch(shape, factor, |value, axis| (f64::from(value) * factor + by[axis]) as f32);
+        if let Shape::Group(crate::desktop::group::Group::Blur(radius), _) = shape {
+            *radius *= factor as f32;
+        }
+    } else if let Some(drawing::Affine { a, b, c, d, tx, ty }) = slid.turn {
+        swing(shape, Affine { a, b, c, d, tx, ty });
     }
+}
+
+fn swing(shape: &mut Shape, turn: Affine) {
+    let placed = |bounds: &mut gpui::Bounds<gpui::Pixels>| {
+        let [left, top, right, bottom] = sides(bounds).map(f64::from);
+        let Frame { x, y, width, height } = turn.bounds(Frame { x: left, y: top, width: right - left, height: bottom - top });
+        *bounds = gpui::bounds(gpui::point(gpui::px(x as f32), gpui::px(y as f32)), gpui::size(gpui::px(width as f32), gpui::px(height as f32)));
+    };
+    match shape {
+        Shape::Path(outline, _) => {
+            let place = |x: f32, y: f32| {
+                let (x, y) = turn.apply(x.into(), y.into());
+                [x as f32, y as f32]
+            };
+            let steps: Vec<_> = outline.contours.steps.iter().map(|step| match *step {
+                Step::Move(x, y) => { let [x, y] = place(x, y); Step::Move(x, y) }
+                Step::Line(x, y) => { let [x, y] = place(x, y); Step::Line(x, y) }
+                Step::Cubic([a, b, c, d, x, y]) => {
+                    let [[a, b], [c, d], [x, y]] = [place(a, b), place(c, d), place(x, y)];
+                    Step::Cubic([a, b, c, d, x, y])
+                }
+                Step::Close => Step::Close,
+            }).collect();
+            let factor = (turn.a * turn.d - turn.b * turn.c).abs().sqrt();
+            placed(&mut outline.bounds);
+            placed(&mut outline.area);
+            restyle(outline, factor, &steps);
+        }
+        Shape::Quad(bounds, ..) if turn.b.abs() < 1e-9 && turn.c.abs() < 1e-9 => placed(bounds),
+        Shape::Group(_, bounds) => placed(bounds),
+        Shape::Masked(inner, clips) => {
+            swing(inner, turn);
+            let moved = clips.iter().map(|clip| {
+                let mut clip = *clip;
+                placed(&mut clip);
+                clip
+            }).collect();
+            *clips = moved;
+        }
+        _ => {}
+    }
+}
+
+fn restyle(outline: &mut Outline, factor: f64, steps: &[Step]) {
+    let dash: Vec<_> = outline.contours.dash.iter().map(|dash| dash * factor as f32).collect();
+    let style = match outline.contours.style {
+        PathStyleKey::Stroke { width, cap, join, miter } => {
+            PathStyleKey::Stroke { width: (f32::from_bits(width) * factor as f32).to_bits(), cap, join, miter }
+        }
+        fill => fill,
+    };
+    outline.key = path_key(style, &dash, steps);
+    outline.contours = Contours::new(style, steps, &dash);
 }
 
 fn slide_sides(outline: &mut Outline, sides: drawing::SlidSides) {
@@ -2317,17 +2375,9 @@ fn stretch_by(shape: &mut Shape, factor: f64, place: &dyn Fn(f32, usize) -> f32)
         Shape::Backdrop(drop) => drop.place(stretched(&drop.bounds, factor, place), factor as f32, 1.),
         Shape::Path(outline, _) => {
             let steps: Vec<_> = outline.contours.steps.iter().map(|step| placed_step(*step, place)).collect();
-            let dash: Vec<_> = outline.contours.dash.iter().map(|dash| dash * factor as f32).collect();
-            let style = match outline.contours.style {
-                PathStyleKey::Stroke { width, cap, join, miter } => {
-                    PathStyleKey::Stroke { width: (f32::from_bits(width) * factor as f32).to_bits(), cap, join, miter }
-                }
-                fill => fill,
-            };
             scaled(&mut outline.bounds);
             scaled(&mut outline.area);
-            outline.key = path_key(style, &dash, &steps);
-            outline.contours = Contours::new(style, &steps, &dash);
+            restyle(outline, factor, &steps);
         }
         Shape::Masked(inner, clips) => {
             stretch_by(inner, factor, place);
