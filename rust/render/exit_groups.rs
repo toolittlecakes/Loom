@@ -803,13 +803,9 @@ fn dims(batch: &Batch<'_>, [.., from]: [usize; 3], source: &drawing::ExitSource,
 }
 
 fn close_faded(shape: &mut Shape, factor: f64) -> bool {
-    use super::super::Fill;
     use crate::desktop::group::Group;
-    match shape {
-        Shape::Group(Group::Over(opacity) | Group::Mix(_, opacity), _) => *opacity = (f64::from(*opacity) * factor).clamp(0., 1.) as f32,
-        Shape::Quad(_, _, Fill::Solid(color) | Fill::FadeSheet { color, .. }, ..) => color.a = 1. - (f64::from(1. - color.a) * factor).clamp(0., 1.) as f32,
-        _ => return false,
-    }
+    let Shape::Group(Group::Over(opacity) | Group::Mix(_, opacity), _) = shape else { return false };
+    *opacity = (f64::from(*opacity) * factor).clamp(0., 1.) as f32;
     true
 }
 
@@ -1294,15 +1290,28 @@ impl Groups {
                         next_media = at + 1;
                         Some(hosted)
                     };
+                    let sheet = |item: &Item| match item.shape {
+                        Shape::Quad(_, _, super::super::Fill::FadeSheet { color, children }, ..) => Some((1. - color.a, children as usize)),
+                        _ => None,
+                    };
+                    let opens: Vec<_> = items.iter().enumerate().filter_map(|(at, item)| at.checked_sub(sheet(item)?.1)).collect();
                     let mut remaining = if swept.is_some() { 0..items.len() } else { span.clone() };
                     while let Some((drop, factor, clip, curve)) = stage(|s| {
                         for at in remaining.by_ref() {
                             let local = if swept.is_some() { (span.start + at).min(span.end - 1) } else { at };
+                            if opens.iter().any(|&open| open == at && !s.open_fade()) {
+                                return Err(Error::Effect);
+                            }
                             while let Some((_, child)) = arrivals.next_if(|(at, _)| *at == local) {
                                 child.replay(s, sample.time, opacity, scale, by)?;
                             }
                             let Some(item) = items.get(at) else { break };
                             let index = source.items.start + local;
+                            if let Some((opacity, _)) = sheet(item) {
+                                let opacity = f64::from(opacity) * source.dimmed(index, sample.time).1.unwrap_or(1.);
+                                s.close(opacity as f32, batch.keeps_wholes, |_| Some(crate::desktop::group::Group::Over(opacity as f32)));
+                                continue;
+                            }
                             if has_skipped
                                 && source.matched.iter().any(|(span, element)| {
                                     span.contains(&index)
