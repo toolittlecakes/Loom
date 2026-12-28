@@ -1,0 +1,25 @@
+name: Gpui
+on: push
+permissions:
+  contents: read
+jobs:
+  gpui:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix: {side: [patch]}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb
+      - run: rustup update stable --no-self-update
+      - uses: actions/cache@v4
+        with:
+          path: |
+            Devkit/gpui/target
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: gpui-probe-${{ matrix.side }}-${{ github.sha }}
+          restore-keys: gpui-probe-
+      - working-directory: Devkit/gpui
+        run: PROBE=1 xvfb-run -a cargo test --release --locked --lib --features capture probe_soft -- --nocapture --test-threads=1 2>&1 | grep -A12 "^error\|PROBE\|panicked\|test result"
