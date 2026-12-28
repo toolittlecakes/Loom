@@ -788,7 +788,7 @@ fn close_faded(shape: &mut Shape, factor: f64) -> bool {
     use crate::desktop::group::Group;
     match shape {
         Shape::Group(Group::Over(opacity) | Group::Mix(_, opacity), _) => *opacity = (f64::from(*opacity) * factor).clamp(0., 1.) as f32,
-        Shape::Quad(_, _, Fill::Solid(color) | Fill::FadeSheet { color, .. }, ..) => color.a = 1. - (f64::from(1. - color.a) * factor).clamp(0., 1.) as f32,
+        Shape::Quad(_, _, Fill::Solid(color), ..) => color.a = 1. - (f64::from(1. - color.a) * factor).clamp(0., 1.) as f32,
         _ => return false,
     }
     true
