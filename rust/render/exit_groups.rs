@@ -1442,7 +1442,7 @@ impl Groups {
                             let index = source.items.start + local;
                             if let Some((opacity, _)) = sheet(item) {
                                 let closing = source.dimmed(index, sample.time).1.unwrap_or(1.);
-                                let opacity = (f64::from(opacity) * closing).clamp(0., 1.) as f32;
+                                let opacity = (f64::from(opacity) * closing) as f32;
                                 s.close(opacity, batch.keeps_wholes, outer, |_| Some(crate::desktop::group::Group::Over(opacity)));
                                 continue;
                             }
