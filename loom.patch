@@ -1,0 +1,131 @@
+diff --git a/Devkit/gpui/src/desktop/stage/soft.rs b/Devkit/gpui/src/desktop/stage/soft.rs
+index 15334132d..d187cf079 100644
+--- a/Devkit/gpui/src/desktop/stage/soft.rs
++++ b/Devkit/gpui/src/desktop/stage/soft.rs
+@@ -36,6 +36,37 @@ use std::{
+     time::Duration,
+ };
+ 
++fn is_painted(items: &[super::Item], stops: &[Stop], area: &Bounds<Pixels>) -> bool {
++    let holds = |bounds: Bounds<Pixels>, clip: &Bounds<Pixels>| bounds.intersect(clip).intersect(area) == *area;
++    let mut painted = vec![false];
++    for item in items {
++        match &item.shape {
++            Shape::Group(Layer::Keep { .. }, _) => painted.push(false),
++            Shape::Group(layer, _) => {
++                let Some(open) = painted.len().checked_sub(layer.reads()).filter(|open| *open > 0) else { return false };
++                painted.truncate(open);
++            }
++            Shape::Quad(bounds, radii, fill, border, _) => {
++                let is_opaque = match *fill {
++                    Fill::Solid(color) => color.a >= 1.,
++                    Fill::Gradient { start, len, .. } => stops[start as usize..start as usize + usize::from(len)].iter().all(|stop| stop.1.a >= 1.),
++                    _ => false,
++                };
++                if is_opaque && *radii == Corners::default() && *border == Edges::default() && holds(*bounds, &item.clip) {
++                    *painted.last_mut().expect("one level") = true;
++                }
++            }
++            Shape::Image(draw) => {
++                if draw.opacity >= 1. && draw.radii == Corners::default() && holds(draw.bounds.intersect(&draw.image), &item.clip) && media::is_opaque(&draw.data) {
++                    *painted.last_mut().expect("one level") = true;
++                }
++            }
++            _ => {}
++        }
++    }
++    painted.contains(&true)
++}
++
+ #[derive(Default)]
+ struct FastHash(u64);
+ 
+@@ -221,6 +252,7 @@ pub(super) struct Layers {
+     flat_pixels: usize,
+     turns: [bool; 2],
+     read_areas: [Vec<(usize, Bounds<Pixels>)>; 2],
++    reads_unpainted: bool,
+     mixed: Option<usize>,
+     softened: [Vec<(u64, bool)>; 2],
+     scratch_key: Vec<u32>,
+@@ -290,7 +322,7 @@ impl Layers {
+     }
+ 
+     pub(super) fn reads_below(&self) -> bool {
+-        !self.read_areas[0].is_empty()
++        self.reads_unpainted
+     }
+ 
+     pub(super) fn asks_again(&mut self) -> bool {
+@@ -328,6 +360,7 @@ impl Layers {
+         self.turns = [false, self.turns[0]];
+         self.read_areas.swap(0, 1);
+         self.read_areas[0].clear();
++        self.reads_unpainted = false;
+         self.mixed = None;
+         self.softened.swap(0, 1);
+         self.softened[0].clear();
+@@ -339,10 +372,12 @@ impl Layers {
+         self.begin();
+         (self.turns, self.softened) = Default::default();
+         std::mem::swap(&mut self.read_areas, &mut page.read_areas);
++        std::mem::swap(&mut self.reads_unpainted, &mut page.reads_unpainted);
+     }
+ 
+     pub(super) fn end_step(&mut self, page: &mut Self) {
+         std::mem::swap(&mut self.read_areas, &mut page.read_areas);
++        std::mem::swap(&mut self.reads_unpainted, &mut page.reads_unpainted);
+     }
+ 
+     pub(super) fn record(&mut self, holds: bool, item: usize, contours: &Rc<Contours>) {
+diff --git a/Devkit/gpui/src/desktop/stage/soft/below.rs b/Devkit/gpui/src/desktop/stage/soft/below.rs
+index a8c7c0947..c3a1bf41b 100644
+--- a/Devkit/gpui/src/desktop/stage/soft/below.rs
++++ b/Devkit/gpui/src/desktop/stage/soft/below.rs
+@@ -1,4 +1,4 @@
+-use super::{Group, Held, Part, STILL_AREA, bitmap, edges, flat::{is_drawable, picture}};
++use super::{is_painted, Group, Held, Part, STILL_AREA, bitmap, edges, flat::{is_drawable, picture}};
+ use crate::desktop::{
+     blend::{Blend, area, soft::{Mixed, Stencils}},
+     image_cache::premultiplied,
+@@ -299,6 +299,9 @@ pub(in crate::desktop::stage) fn paint_below(s: &mut Stage, look: &impl Look) ->
+     s.replay.lose();
+     let end = if s.parts.is_open() { usize::MAX } else { s.frame.items.len() };
+     s.layers.read_areas[0].push((end, area));
++    let first = s.layering.fades.last().copied().unwrap_or(0);
++    let under = s.frame.items.get(first..s.frame.items.len() - usize::from(casts_shadow(s, look)));
++    s.layers.reads_unpainted |= !under.is_some_and(|under| is_painted(under, &s.frame.stops, &area));
+     let Some(pictures) = strips(area, count as usize, s.scale).map(|strip| Some((strip, read(s, strip, step, look)?))).collect::<Option<Vec<_>>>() else { return false };
+     if look.opacity() < 1. && casts_shadow(s, look) {
+         cut_shadow(s, look);
+@@ -873,6 +876,30 @@ mod tests {
+         reset();
+     }
+ 
++    #[test]
++    fn what_the_page_painted_itself_is_not_read_from_below_it() {
++        let _guard = exclusive();
++        let reads = |under: &dyn Fn()| {
++            start();
++            under();
++            assert!(drop(10., 10., 60., 60.));
++            STAGE.with_borrow(|s| s.layers.reads_below())
++        };
++        assert!(!reads(&|| quad(0., 0., 200., 200., 0xffffffff)));
++        assert!(!reads(&|| {
++            loom_group_begin(0., 0., 200., 200., false);
++            quad(0., 0., 200., 200., 0xffffffff);
++        }));
++        assert!(reads(&|| {}), "nothing is painted");
++        assert!(reads(&|| quad(0., 0., 200., 200., 0xffffff80)), "what is painted lets the views below show");
++        assert!(reads(&|| quad(0., 0., 40., 200., 0xffffffff)), "a part is painted");
++        assert!(reads(&|| {
++            quad(0., 0., 200., 200., 0xffffffff);
++            frame();
++        }), "an earlier frame's paint is gone");
++        reset();
++    }
++
+     #[test]
+     fn a_path_below_appears_with_the_next_frame() {
+         let _guard = exclusive();
