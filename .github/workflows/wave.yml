@@ -1,0 +1,49 @@
+name: Wave
+on: push
+permissions:
+  contents: read
+  actions: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix: {side: [patch]}
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: Loom, fetch-depth: 0}
+      - if: matrix.side == 'base'
+        run: git checkout $(cat ci-pages/base) -- rust/runtime rust/render rust/runtime-proof
+        working-directory: Loom
+      - uses: actions/checkout@v4
+        with:
+          repository: TelegramMessenger/telegram-macos
+          ref: loom
+          path: app
+          submodules: false
+          sparse-checkout: |
+            packages
+            Telegram-Mac/en.lproj
+            Resources
+      - run: sudo apt-get update -q && sudo apt-get install -yq imagemagick libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb
+      - run: rustup update stable --no-self-update; swift --version
+      - uses: actions/checkout@v4
+        with: {path: ref/Loom, ref: ci/recorder}
+      - uses: actions/download-artifact@v4
+        with: {name: recorder, path: ref, run-id: 52369397420, github-token: "${{ github.token }}"}
+      - run: tar xzf recorder.tgz
+        working-directory: ref
+      - run: python3 ci-pages/linux_patch.py && bash ci-pages/linux.sh
+        working-directory: Loom
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proof-${{ matrix.side }}
+          path: |
+            out/proof/all/*.tsv
+            out/proof/all/results.jsonl
+            out/proof/all/bundles
+            out/proof/all/projection
+            out/pixels.jsonl
+            out/frames
