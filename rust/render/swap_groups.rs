@@ -43,6 +43,7 @@ pub(super) struct Marks {
     pub follows_layers: bool,
     pub found: Vec<(usize, usize, usize)>,
     pub cuts: Vec<super::exit_groups::Cut>,
+    pub round: Option<(super::BoxShape, bool)>,
     pub fades: Vec<super::exit_groups::Fade>,
     /// What the exits hosted by a view drew into it, with the ids of those exits.
     pub ghosts: Vec<(Range<usize>, Vec<u64>)>,
