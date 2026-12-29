@@ -1,0 +1,16 @@
+name: Wave tests
+on: push
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix: {os: [ubuntu-latest, windows-latest]}
+    defaults:
+      run: {shell: bash, working-directory: rust}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update && rustc --version
+      - run: cargo test --release --no-fail-fast --locked -p loom-runtime -p loom-render
