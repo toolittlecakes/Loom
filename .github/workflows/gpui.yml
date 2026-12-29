@@ -1,0 +1,33 @@
+name: Gpui
+on: push
+permissions:
+  contents: read
+jobs:
+  gpui:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix: {side: [patch, again]}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb
+      - run: rustup update stable --no-self-update
+      - uses: actions/cache@v4
+        with:
+          path: |
+            Devkit/gpui/target
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: gpui-t-${{ matrix.side }}-${{ github.sha }}
+          restore-keys: gpui-t-
+      - working-directory: Devkit/gpui
+        run: |
+          build() { cargo test --release --locked --lib --features capture --no-run 2>&1 | tee /dev/stderr | sed -n 's/.*Executable.*(\(.*\)).*/\1/p'; }
+          cp "$(build)" /tmp/patch
+          (cd ../.. && git checkout $(cat ci-pages/base) -- $(cat ci-pages/repaired))
+          cp "$(build)" /tmp/base
+          cmp /tmp/patch /tmp/base && exit 1
+          for round in 1 2 3 4 5; do for side in patch base; do for effects in 1 0; do
+            LOOM_HOST_EFFECTS=$effects xvfb-run -a /tmp/$side probe_cost --nocapture --test-threads=1 2>&1 | grep -o 'PROBE.*\|panicked.*' | sed "s/^/COST $side effects=$effects /"
+          done; done; done
