@@ -1646,7 +1646,7 @@ impl Painter<'_> {
             let sigma = (look.blur * transform.magnitude()) as f32;
             let moves = self.layout.is_some_and(|layout| layout.moves_blur(look.own));
             Marks::close_layer(batch, layer, |batch| match command {
-                Some(command) => super::exit_groups::end_held_blur(batch, sigma, command, moves),
+                Some(command) => super::exit_groups::end_held_blur(batch, sigma, (command, layer.0[0]), moves, self.scene),
                 None => super::exit_groups::end_blur(batch, sigma),
             });
             self.blurs -= 1;
