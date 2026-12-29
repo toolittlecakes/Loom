@@ -901,6 +901,10 @@ impl Closing {
     }
 }
 
+type Place = (f64, [f64; 2]);
+
+const HERE: Place = (1., [0.; 2]);
+
 struct Corners<'a> {
     items: Range<usize>,
     shape: super::BoxShape,
@@ -937,7 +941,7 @@ impl Corners<'_> {
 }
 
 impl Cut {
-    fn corners(&self, items: &Range<usize>, slid: Option<drawing::Slid>, scale: f64) -> Option<Corners<'_>> {
+    fn corners(&self, items: &Range<usize>, slid: Option<drawing::Slid>, scale: f64, place: Place) -> Option<Corners<'_>> {
         let (mut shape, closing) = self.round.as_ref().map(|(shape, closing)| (*shape, closing))?;
         let is_open = self.opens || matches!(closing, Closing::Open);
         if let Some(slid) = slid {
@@ -945,7 +949,7 @@ impl Cut {
                 Some(_) => zoomed(slid)?.0,
                 None => 1.,
             };
-            let [left, top, right, bottom] = self.sides(slid, scale).map(f64::from);
+            let [left, top, right, bottom] = self.sides_in(slid, scale, place).map(f64::from);
             shape.frame = Frame { x: left, y: top, width: (right - left).max(0.), height: (bottom - top).max(0.) };
             shape.radii = grown(slid, [self.frame.width, self.frame.height], self.radii).1.map(|radius| (radius * factor) as f32);
         }
@@ -962,12 +966,13 @@ impl Cut {
     }
 
     fn area(&self, slid: Option<drawing::Slid>, device: f64, zoom: Option<(f64, [f64; 2])>, scale: f64, by: [f64; 2]) -> Option<gpui::Bounds<gpui::Pixels>> {
+        let place = slid.map_or(HERE, |_| (scale, by));
         let slid = slid.unwrap_or_default();
         if slid.turn.is_some() && zoomed(slid).is_none() {
             return None;
         }
         let (factor, center) = zoom.unwrap_or((1., [0.; 2]));
-        let sides = self.sides(slid, device);
+        let sides = self.sides_in(slid, device, place);
         let [left, top, right, bottom] = std::array::from_fn(|at| {
             let (side, axis) = (f64::from(sides[at]), at % 2);
             gpui::px(((center[axis] + (side - center[axis]) * factor) * scale + by[axis]) as f32)
@@ -976,6 +981,10 @@ impl Cut {
     }
 
     fn sides(&self, slid: drawing::Slid, scale: f64) -> [f32; 4] {
+        self.sides_in(slid, scale, HERE)
+    }
+
+    fn sides_in(&self, slid: drawing::Slid, scale: f64, (size, by): Place) -> [f32; 4] {
         let Frame { x, y, width, height } = self.frame;
         let ([width, height], radii) = grown(slid, [width, height], self.radii);
         let mut frame = Frame { x: x + slid.by[0], y: y + slid.by[1], width, height };
@@ -983,7 +992,10 @@ impl Cut {
             frame = Frame { x: frame.x * factor + x, y: frame.y * factor + y, width: width * factor, height: height * factor };
         }
         if radii != [0.; 4] {
-            frame = loom_render::geometry::Edges::frame(frame).device(scale, false).points(scale);
+            let (size, Frame { x, y, width, height }) = (size.max(1e-6), frame);
+            let shown = Frame { x: x * size + by[0], y: y * size + by[1], width: width * size, height: height * size };
+            let Frame { x, y, width, height } = loom_render::geometry::Edges::frame(shown).device(scale, false).points(scale);
+            frame = Frame { x: (x - by[0]) / size, y: (y - by[1]) / size, width: width / size, height: height / size };
         }
         sides(&gpui::bounds(gpui::point(gpui::px(frame.x as f32), gpui::px(frame.y as f32)), gpui::size(gpui::px(frame.width as f32), gpui::px(frame.height as f32))))
     }
@@ -1955,7 +1967,7 @@ impl Groups {
                     let sheets = inner.as_ref().unwrap_or(&sheets_here);
                     let device = stage(|s| f64::from(s.scale));
                     let turns = source.cuts.iter().filter(|_| geometry.is_none() && swept.is_none()).filter_map(|(items, cut, slide)| {
-                        cut.corners(items, slide.as_ref().map(|slide| slide.at(sample.time, from)), device)
+                        cut.corners(items, slide.as_ref().map(|slide| slide.at(sample.time, from)), device, (scale, by))
                     });
                     let corners: Vec<_> = turns.map(|corners| (corners.round(zoom, scale, by), corners)).collect();
                     let moves = source.cuts.iter().any(|(_, cut, slide)| cut.round.is_some() && slide.is_some());
@@ -2039,7 +2051,7 @@ impl Groups {
                                 (Some((blur, _)), _) => blur.clip,
                                 (None, clip) => clip.unwrap_or(held_by),
                             };
-                            let own = source.clip(index, &held, slid.unwrap_or_default(), sample.time, f64::from(s.scale))
+                            let own = source.clip(index, &held, slid.unwrap_or_default(), sample.time, f64::from(s.scale), (scale, by))
                                 .filter(|_| geometry.is_none());
                             let within = own.unwrap_or_else(|| if repositions || transformed { source.freed(&held) } else { held });
                             if cuts_anew && !masks_only && let Some(whole) = whole(index) {
@@ -2678,7 +2690,7 @@ impl Source {
         gpui::Bounds::from_corners(gpui::point(left, top), gpui::point(right, bottom))
     }
 
-    fn clip(&self, index: usize, clip: &gpui::Bounds<gpui::Pixels>, slid: drawing::Slid, time: f64, scale: f64) -> Option<gpui::Bounds<gpui::Pixels>> {
+    fn clip(&self, index: usize, clip: &gpui::Bounds<gpui::Pixels>, slid: drawing::Slid, time: f64, scale: f64, place: Place) -> Option<gpui::Bounds<gpui::Pixels>> {
         let mut kept = sides(clip);
         let cuts: Vec<_> = self.cuts.iter().filter(|(span, cut, _)| span.contains(&index) && cut.holds(kept, scale)).collect();
         cuts.iter().find(|(.., slide)| slide.is_some())?;
@@ -2695,7 +2707,7 @@ impl Source {
             }
         }
         for (_, cut, slide) in &cuts {
-            let now = cut.sides(slide.as_ref().map(|slide| slide.at(time, self.space)).unwrap_or_default(), scale);
+            let now = cut.sides_in(slide.as_ref().map(|slide| slide.at(time, self.space)).unwrap_or_default(), scale, slide.as_ref().map_or(HERE, |_| place));
             kept = std::array::from_fn(|at| if at < 2 { kept[at].max(now[at]) } else { kept[at].min(now[at]) });
         }
         let [left, top, right, bottom] = kept.map(gpui::px);
