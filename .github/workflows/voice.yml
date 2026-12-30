@@ -1,0 +1,59 @@
+name: Voice
+on: push
+permissions:
+  contents: read
+jobs:
+  rust:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix: {os: [ubuntu-latest, windows-latest, macos-latest]}
+    defaults: {run: {shell: bash, working-directory: rust}}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update
+      - run: |
+          set +e; cargo test --release --locked -p loom-runtime --lib voice_blob 2>&1 | grep -E "^test |^error|test result"
+          cargo test --release --locked -p loom-bridge --lib radial 2>&1 | grep -E "^test |^error|test result"
+  swift:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix: {os: [macos-latest, ubuntu-24.04, windows-latest]}
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'macOS'
+        run: ls -d /Applications/Xcode*; sudo xcode-select --switch $(ls -d /Applications/Xcode_26*.app | sort -V | tail -1); swift --version
+      - if: runner.os == 'Linux'
+        run: |
+          sudo mkdir -p /opt/swift; curl -sSf https://download.swift.org/swift-6.4.4-release/ubuntu2404/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-ubuntu24.04.tar.gz | sudo tar xz --strip-components=1 -C /opt/swift; echo /opt/swift/usr/bin >> "$GITHUB_PATH"
+      - uses: compnerd/gha-setup-swift@main
+        if: runner.os == 'Windows'
+        with: {swift-version: swift-6.4.4-release, swift-build: 6.4.4-RELEASE}
+      - shell: bash
+        run: |
+          set +e; flags=(); [ "$RUNNER_OS" != macOS ] || flags=(-Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types)
+          [ "$RUNNER_OS" != Windows ] || flags=(-Xlinker /STACK:8388608)
+          swift --version; rustup update stable --no-self-update; bash Scripts/build-rust.sh > ~/rust.log 2>&1 || tail -30 ~/rust.log; export MSYS2_ARG_CONV_EXCL=/STACK:; swift test --filter VoiceBlobModelTests "${flags[@]}" > ~/swift.log 2>&1; s=$?
+          grep -E "error:|passed|failed|Executed" ~/swift.log | sort -u | tail -40; [ $s = 0 ] || tail -40 ~/swift.log; exit $s
+  desktop:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix: {side: [patch]}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - if: matrix.side == 'base'
+        run: git checkout $(cat voice-base) -- Sources Tests Devkit rust
+      - uses: ./.github/actions/setup-ffmpeg
+      - run: |
+          sudo apt-get update -q; sudo apt-get install -yq imagemagick libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb lld > /dev/null
+          rustup update stable --no-self-update
+          sudo mkdir -p /opt/swift; curl -sSf https://download.swift.org/swift-6.4.4-release/ubuntu2404/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-ubuntu24.04.tar.gz | sudo tar xz --strip-components=1 -C /opt/swift; echo /opt/swift/usr/bin >> "$GITHUB_PATH"
+      - run: |
+          set +e; cd Devkit/gpui && CARGO_PROFILE_RELEASE_LTO=false cargo rustc --release --locked --lib --crate-type cdylib --features capture,loom-bridge/language-server -- -C link-arg=-Wl,-soname,libloom_gpui.so 2>&1 | tail -3
+          L=$(dirname $(find $PWD ../../rust -name libloom_gpui.so -path '*release*' | head -1)); echo "library $L"; cd ../desktop
+          export LOOM_HOST_LIBRARY=$L LD_LIBRARY_PATH=$L:$LD_LIBRARY_PATH
+          set +e; xvfb-run -a swift test --filter LoomDesktopTests.VoiceBlobTests -Xswiftc -use-ld=lld -Xlinker -z -Xlinker nostart-stop-gc > ~/desktop.log 2>&1; s=$?
+          grep -E "error:|passed|failed|Executed" ~/desktop.log | sort -u | tail -40; [ $s = 0 ] || tail -40 ~/desktop.log; exit $s
