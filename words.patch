@@ -1,0 +1,50 @@
+diff --git a/packages/ChatInputPanel/Sources/ChatInputPanel/ChatVoiceTranscription.swift b/packages/ChatInputPanel/Sources/ChatInputPanel/ChatVoiceTranscription.swift
+index ed39bd1..e795982 100644
+--- a/packages/ChatInputPanel/Sources/ChatInputPanel/ChatVoiceTranscription.swift
++++ b/packages/ChatInputPanel/Sources/ChatInputPanel/ChatVoiceTranscription.swift
+@@ -17,6 +17,25 @@ private func logComposer(_ text: @autoclosure () -> String) {
+     Logger.shared.log("AudioFileTranscription", text())
+ }
+ 
++final class SaidWords: ChatDictationEngine {
++    static let script = ProcessInfo.processInfo.environment["TG_DICTATION_WORDS"]
++    var onTranscript: ((String) -> Void)?, onLevel: ((CGFloat) -> Void)?, onFinish: ((ChatDictationError?) -> Void)?
++    private var isOver = false
++
++    func start() {
++        for step in (Self.script ?? "").split(separator: "|") {
++            let parts = step.split(separator: ":"), words = String(parts[1])
++            DispatchQueue.main.asyncAfter(deadline: .now() + (Double(parts[0]) ?? 0)) { [self] in
++                guard !isOver else { return }
++                if words == "!" { onFinish?(.failed) } else { onTranscript?(words) }
++            }
++        }
++    }
++
++    func stop() { DispatchQueue.main.async { [self] in if !isOver { onFinish?(nil) } } }
++    func cancel() { isOver = true }
++}
++
+ private func requestSpeechRecognitionPermission() -> Signal<Bool, NoError> {
+     Signal { subscriber in
+         Platform.current.speech.requestAuthorization { granted in
+@@ -90,9 +109,9 @@ public final class ChatVoiceTranscription: ChatVoiceDictation {
+ 
+     private static var hasSystemSpeech: Bool { Platform.current.speech.isSupported }
+ 
+-    public static var isLiveDictationSupported: Bool { hasSystemSpeech || SpeechModels.shared.isAvailable }
++    public static var isLiveDictationSupported: Bool { SaidWords.script != nil || hasSystemSpeech || SpeechModels.shared.isAvailable }
+ 
+-    public static var isLiveDictationEnabled: Bool { isLiveDictationSupported && SpeechModels.shared.transcribesWhileRecording }
++    public static var isLiveDictationEnabled: Bool { SaidWords.script != nil || isLiveDictationSupported && SpeechModels.shared.transcribesWhileRecording }
+ 
+     public static func showsRecorderButton(isPaused: Bool, isSecretChat: Bool) -> Bool {
+         let nativeAvailable = isPaused ? isLiveDictationSupported : isLiveDictationEnabled
+@@ -156,6 +175,7 @@ public final class ChatVoiceTranscription: ChatVoiceDictation {
+ 
+         if case let .clip(clip, trimRange) = audio { return startRecordedTranscription(clip, trimRange: trimRange, token: token) }
+         guard #available(macOS 10.15, *) else { return }
++        if SaidWords.script != nil { return begin(with: SaidWords(), token: token) }
+ 
+         if SpeechModels.shared.isAvailable, let chatInteraction {
+             let source = ChatDictationRecordingSource(audio: audio)
