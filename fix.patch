@@ -1,0 +1,38 @@
+diff --git a/packages/PeerInfoUI/Sources/PeerInfoUI/UserInfoEntries.swift b/packages/PeerInfoUI/Sources/PeerInfoUI/UserInfoEntries.swift
+index c572d2a5..a512a012 100644
+--- a/packages/PeerInfoUI/Sources/PeerInfoUI/UserInfoEntries.swift
++++ b/packages/PeerInfoUI/Sources/PeerInfoUI/UserInfoEntries.swift
+@@ -703,16 +703,15 @@ class UserInfoArguments<Context: AccountContextProtocol> : PeerInfoArguments<Con
+     }
+     
+     func deleteContact() { confirmDeletion {} }
+-    private func confirmDeletion(_ confirmed: @escaping () -> Void) {
+-        let context = self.context
++    private func confirmDeletion(_ deleted: @escaping () -> Void) {
++        let context = self.context, notice = self.notice
+         let peerId = self.peerId
+         let pendingWork = PeerInfoWork.current
+         LoomAppUI.ask(L.peerInfo.confirmDeleteContact, ok: L.modal.delete, destructive: true, for: context.window) { answer in
+             guard answer.ok else { return }
+-            confirmed()
+-            _ = peerInfoWork(context.engine.contacts.deleteContactPeerInteractively(peerId: peerId) |> deliverOnMainQueue, work: pendingWork, window: context.window).start()
++            let request = context.engine.contacts.deleteContactPeerInteractivelyWithResult(peerId: peerId) |> deliverOnMainQueue
++            _ = (pendingWork?.track(request) ?? pendingToast(request, for: context.window, cancelOnDismiss: false)).start(next: { $0 ? deleted() : notice("error", []) })
+         }
+-
+     }
+ 
+     func encryptionKey() {
+diff --git a/packages/SettingsUI/Sources/SettingsUI/AccountPrivacySession.swift b/packages/SettingsUI/Sources/SettingsUI/AccountPrivacySession.swift
+index 4bc1ddbe..8ed4304c 100644
+--- a/packages/SettingsUI/Sources/SettingsUI/AccountPrivacySession.swift
++++ b/packages/SettingsUI/Sources/SettingsUI/AccountPrivacySession.swift
+@@ -37,7 +37,7 @@ public final class AccountPrivacySession: LoomBoundLibrary, LoomPageBackend {
+         return true
+     }
+ 
+-    public func write(_ write: LoomWriteRequest, _ call: LoomCall, _ backend: LoomAppDataAccountBackend) -> Bool { guard case .clearDrafts = write.fields else { return false }; backend.complete(call, context.engine.messages.clearCloudDraftsInteractively()); return true }
++    public func write(_ write: LoomWriteRequest, _ call: LoomCall, _ backend: LoomAppDataAccountBackend) -> Bool { guard case .clearDrafts = write.fields else { return false }; backend.complete(call, context.engine.messages.clearCloudDraftsInteractivelyWithResult() |> castError(Void.self) |> mapToSignal { cleared -> Signal<Void, Void> in cleared ? .complete() : .fail(Void()) }); return true }
+ 
+     private func open(_ call: LoomCall, name: String) {
+         let context = self.context, screen = call.ownerScreen

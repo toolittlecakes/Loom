@@ -1,0 +1,138 @@
+diff --git a/packages/PeerInfoUI/Tests/PeerInfoUITests/PeerInfoAvatarUploadTests.swift b/packages/PeerInfoUI/Tests/PeerInfoUITests/PeerInfoAvatarUploadTests.swift
+index 836966a4..e74839c7 100644
+--- a/packages/PeerInfoUI/Tests/PeerInfoUITests/PeerInfoAvatarUploadTests.swift
++++ b/packages/PeerInfoUI/Tests/PeerInfoUITests/PeerInfoAvatarUploadTests.swift
+@@ -72,6 +72,15 @@ final class PeerInfoAvatarUploadTests: XCTestCase {
+         XCTAssertEqual(notices, ["error"])
+     }
+ 
++    func testARefusedContactDeletionIsSaid() throws {
++        let context = EntryTestContext(window: UITestBootstrap.window(.zero), account: try accountContext().account), told = expectation(description: "error")
++        let arguments = testUserArgs(context: context, peerId: testUser(id: 59).id), ask = LoomAsk.presentProvider; defer { LoomAsk.presentProvider = ask }
++        LoomAsk.presentProvider = { _, _, _, _, _, _, _, reply in reply(LoomAsk.answer(button: "ok", checked: false)) }
++        arguments.pageNotice = { kind, _ in if kind == "error" { told.fulfill() } }
++        arguments.deleteContact()
++        wait(for: [told], timeout: 5)
++    }
++
+     func testAVideoAvatarEndsOnTheServersAnswerAndNothingHoldsItsUpload() throws {
+         let context = try accountContext()
+         for (id, type, notice) in [(57, UserInfoArgumentsSetPhotoType.suggest, "photoSuggested"), (58, .set, "photoSet")] {
+diff --git a/packages/PeerInfoUI/Tests/PeerInfoUITests/PeerInfoEditBlockTests.swift b/packages/PeerInfoUI/Tests/PeerInfoUITests/PeerInfoEditBlockTests.swift
+index 28aea7e3..05e68a4d 100644
+--- a/packages/PeerInfoUI/Tests/PeerInfoUITests/PeerInfoEditBlockTests.swift
++++ b/packages/PeerInfoUI/Tests/PeerInfoUITests/PeerInfoEditBlockTests.swift
+@@ -10,7 +10,7 @@ import TelegramTheme
+ import XCTest
+ @testable import PeerInfoUI
+ 
+-final class PeerInfoEditBlockTests: XCTestCase {
++final class PeerInfoEditBlockTests: PeerInfoInstalledTestCase {
+     private func row(_ index: Int, _ action: PeerInfoEditActionKind? = nil, field: PeerInfoEditField? = nil, section: Int = 0, metadata: LoomRecord = [:]) -> PeerInfoEntry {
+         var input = metadata
+         if let field { input = ["id": .string(field.id.rawValue), "text": .string(field.text), "peer": field.peerKind.map(Value.string) ?? .null] }
+@@ -64,7 +64,6 @@ final class PeerInfoEditBlockTests: XCTestCase {
+     }
+ 
+     func testEditFoldsCoverNamesNotesInfoActionsAndRejectBrokenRuns() throws {
+-        UITestBootstrap.install()
+         let env = testLightEnvironment()
+         for bot in [false, true] {
+             let rows = nameEntries(bot: bot)
+@@ -133,7 +132,6 @@ final class PeerInfoEditBlockTests: XCTestCase {
+     }
+ 
+     func testEntryEqualityInputRoutingAndFooterAccessibility() throws {
+-        UITestBootstrap.install()
+         let env = testLightEnvironment()
+         func nameBlock(_ rows: [PeerInfoEntry], session: Int = 1) throws -> PeerInfoEditBlock {
+             try XCTUnwrap(block(replaceNames(rows, peer: editUser(), isContact: true, environment: env, session: session)[1]))
+diff --git a/packages/PeerInfoUI/Tests/PeerInfoUITests/PeerInfoEntryTests.swift b/packages/PeerInfoUI/Tests/PeerInfoUITests/PeerInfoEntryTests.swift
+index 23ea0937..6fa7bd5b 100644
+--- a/packages/PeerInfoUI/Tests/PeerInfoUITests/PeerInfoEntryTests.swift
++++ b/packages/PeerInfoUI/Tests/PeerInfoUITests/PeerInfoEntryTests.swift
+@@ -12,7 +12,7 @@ import XCTest
+ @testable import PeerInfoHeaderActions
+ @testable import PeerInfoUI
+ 
+-final class PeerInfoEntryTests: XCTestCase {
++final class PeerInfoEntryTests: PeerInfoInstalledTestCase {
+     private let card: PeerInfoViewType = .modern(position: .single, insets: PlatformEdgeInsets(top: 5, left: 7, bottom: 11, right: 13))
+ 
+     func testTopicLinksAndEntryEqualityAndStableIDs() {
+@@ -141,7 +141,6 @@ final class PeerInfoEntryTests: XCTestCase {
+ 
+     func testPeerEntriesMapToPageSlotsAndWireHeaderEffectsAndNoteField() throws {
+         InputDataUIHooks.install(mainWindow: { fatalError() })
+-        UITestBootstrap.install()
+         try withPostbox { postbox in
+             let accountId = EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: ._internalFromInt64Value(1))
+             let context = EntryTestContext(fixturePeerId: accountId)
+@@ -245,7 +244,6 @@ final class PeerInfoEntryTests: XCTestCase {
+ 
+     func testTheMuteButtonOfAProfileAsksTheRuleForTheChatAndForTheTopic() throws {
+         InputDataUIHooks.install(mainWindow: { fatalError() })
+-        UITestBootstrap.install()
+         try withPostbox { postbox in
+             let now: Int32 = 1_800_000_000
+             let context = EntryTestContext(fixturePeerId: EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: ._internalFromInt64Value(1)))
+@@ -302,7 +300,6 @@ final class PeerInfoEntryTests: XCTestCase {
+     }
+ 
+     func testAnOpenPhotoKeepsTheNameOverItThroughLaterLayoutPasses() throws {
+-        UITestBootstrap.install()
+         WindowChrome.install()
+         let account = try OfflineAccount.open(at: temporaryFolder().path).account, context = EntryTestContext(account: account), size = NSMakeSize(600, 700)
+         let photo = TelegramMediaImageRepresentation(dimensions: PixelDimensions(width: 640, height: 640), resource: LocalFileMediaResource(fileId: 1), progressiveSizes: [], immediateThumbnailData: nil, hasVideo: false, isPersonal: false)
+diff --git a/packages/PeerInfoUI/Tests/PeerInfoUITests/PeerInfoHeaderMediaGeometryTests.swift b/packages/PeerInfoUI/Tests/PeerInfoUITests/PeerInfoHeaderMediaGeometryTests.swift
+index e2d024c6..6d2e0db4 100644
+--- a/packages/PeerInfoUI/Tests/PeerInfoUITests/PeerInfoHeaderMediaGeometryTests.swift
++++ b/packages/PeerInfoUI/Tests/PeerInfoUITests/PeerInfoHeaderMediaGeometryTests.swift
+@@ -3,9 +3,8 @@ import TelegramTheme
+ import XCTest
+ @testable import PeerInfoUI
+ 
+-final class PeerInfoHeaderMediaGeometryTests: XCTestCase {
++final class PeerInfoHeaderMediaGeometryTests: PeerInfoInstalledTestCase {
+     func testRowPresetsRetainInsetsAndPosition() {
+-        UITestBootstrap.install()
+         let cases: [(PeerInfoViewType, PeerInfoRowPosition)] = [
+             (.firstItem, .first), (.innerItem, .inner), (.lastItem, .last), (.singleItem, .single)
+         ]
+@@ -21,7 +20,6 @@ final class PeerInfoHeaderMediaGeometryTests: XCTestCase {
+     }
+ 
+     func testMaterialBlendsKeepGenericRGBPrecision() {
+-        UITestBootstrap.install()
+         let edge = PlatformColor(red: 0.2, green: 0.3, blue: 0.6, alpha: 1)
+         let appearance = PeerInfoCardAppearance(edge: edge)
+         XCTAssertEqual(appearance.mediaRowTheme.grayForeground, appearance.fill.blended(withFraction: 0.1, of: .white))
+@@ -31,7 +29,6 @@ final class PeerInfoHeaderMediaGeometryTests: XCTestCase {
+     }
+ 
+     func testGradientSamplerMatchesTheStopsAndClampsToTheEdge() {
+-        UITestBootstrap.install()
+         let start = PlatformColor(red: 0.3, green: 0.4, blue: 0.7, alpha: 1)
+         let edge = PlatformColor(red: 0.2, green: 0.3, blue: 0.6, alpha: 1)
+         let backdrop = PeerInfoBackdrop(frame: .zero)
+diff --git a/packages/PeerInfoUI/Tests/PeerInfoUITests/PeerInfoLoomPageTests.swift b/packages/PeerInfoUI/Tests/PeerInfoUITests/PeerInfoLoomPageTests.swift
+index 90388f89..6cc84d97 100644
+--- a/packages/PeerInfoUI/Tests/PeerInfoUITests/PeerInfoLoomPageTests.swift
++++ b/packages/PeerInfoUI/Tests/PeerInfoUITests/PeerInfoLoomPageTests.swift
+@@ -7,7 +7,7 @@ import LoomUI
+ import XCTest
+ @testable import PeerInfoUI
+ 
+-final class PeerInfoLoomPageTests: XCTestCase {
++final class PeerInfoLoomPageTests: PeerInfoInstalledTestCase {
+     private final class WidgetRow: HostedRowItem, PeerInfoBotProfileWidgetRow {
+         var value: CGFloat
+         var refreshes = 0
+@@ -96,7 +96,6 @@ final class PeerInfoLoomPageTests: XCTestCase {
+     }
+ 
+     func testAttachedPageFollowsSizeAndPublishesInlineHeaderScroll() throws {
+-        UITestBootstrap.install()
+         let page = PeerInfoLoomPage(frame: NSMakeRect(12, 28, 400, 600))
+         let row = StubHostedRow(1, height: 300)
+         page.peerInfoMerge(peerInfoInsert([row]))
