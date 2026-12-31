@@ -452,3 +452,20 @@ fn a_counter_stays_on_one_whole_line() {
     }
     assert!(size("", 40)[1] > line[1]);
 }
+
+#[test]
+fn a_picture_and_its_tint_change_in_one_fade() {
+    let half = |x: u32| format!("<svg width=\"20\" height=\"20\" viewBox=\"0 0 20 20\"><path d=\"M{x} 0H{}V20H{x}Z\" fill=\"#000000\"/></svg>", x + 10);
+    let look = PictureLook { is_template: true, ..PictureLook::default() };
+    let pictures = Pictures::new().icon("left", &half(0), look).icon("right", &half(10), look);
+    pictures.show();
+    let image = "Image(on ? \"right\" : \"left\").tint(on ? \"#ff0000\" : \"#0000ff\").crossfade(0.4).frame(width: 20, height: 20)";
+    let mut shown = stage(&format!("state on = false\non turn() {{ on = true }}\nVStack {{ {image} }}.fillWidth().fillHeight().background(\"#ffffff\")"));
+    let sides = |shot: Shot| [95., 105.].map(|x| shot.rgb(x, 50.));
+    assert_eq!(sides(shown.shot()), [[0, 0, 255], [255; 3]]);
+    shown.send_at(1., "turn", &[]).shot();
+    let [old, new] = sides(shown.at(1.2).shot());
+    assert!(old[0] == old[1] && (60..200).contains(&old[0]) && old[2] == 255, "{old:?}");
+    assert!(new[1] == new[2] && (60..200).contains(&new[1]) && new[0] == 255, "{new:?}");
+    assert_eq!(sides(shown.at(2.).shot()), [[255; 3], [255, 0, 0]]);
+}
