@@ -326,6 +326,29 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(slot.view.shownFrame.minY, 40, "a change without an animation is there at once")
     }
 
+    func testProbeKeyframedClips() throws {
+        for (name, card, own) in [("card", ".keyframes(y: on ? [40, 0] : [], duration: 1, curve: \"linear\")", ""), ("media", "", ".keyframes(y: on ? [40, 0] : [], duration: 1, curve: \"linear\")")] {
+            let (stage, view, slot) = try slotted("""
+            state on = false
+            on go() { on = true }
+            ZStack(alignment: .topLeading) {
+                ZStack(alignment: .topLeading) { Media("slot").frame(width: 20, height: 10)\(own) }.frame(width: 40, height: 30).cornerRadius(6).clip()\(card)
+            }.fillWidth().fillHeight()
+            """)
+            let clock = LoomHostMotion.now, start = HeldClock.start
+            defer { LoomHostMotion.now = clock }
+            func draw(at time: Double) {
+                LoomHostMotion.now = { start + time }
+                stage.draw(in: CGSize(width: 100, height: 100), at: time)
+                print("PLACE \(name) \(time) view \(slot.view.shownFrame) clip \(String(describing: slot.view.shownClips.viewport)) rounded \(slot.view.shownClips.rounded.map(\.rect)) rest \(slot.view.frame)")
+            }
+            draw(at: 0)
+            XCTAssertTrue(view.runtime.handle("go", []))
+            view.updateNow()
+            for time in [0, 0.25, 0.5, 1.2] { draw(at: time) }
+        }
+    }
+
     func testATimePickerTakesTheFocusOfItsView() throws {
         let (stage, view, _) = try slotted("TimePicker(time: [\"hours\": 9, \"minutes\": 5]).frame(width: 90, height: 30).id(\"time\")")
         drawFrames(of: stage)
