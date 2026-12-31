@@ -1,0 +1,18 @@
+name: Desktop quick
+on: push
+permissions: {contents: read}
+jobs:
+  desktop:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-ffmpeg
+      - run: |
+          sudo apt-get update -q; sudo apt-get install -yq imagemagick libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb lld > /dev/null
+          rustup update stable --no-self-update
+          sudo mkdir -p /opt/swift; curl -sSf https://download.swift.org/swift-6.4.4-release/ubuntu2404/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-ubuntu24.04.tar.gz | sudo tar xz --strip-components=1 -C /opt/swift; echo /opt/swift/usr/bin >> "$GITHUB_PATH"
+      - run: |
+          set +e; cd Devkit/gpui && CARGO_PROFILE_RELEASE_LTO=false cargo rustc --release --locked --lib --crate-type cdylib --features capture,loom-bridge/language-server -- -C link-arg=-Wl,-soname,libloom_gpui.so 2>&1 | tail -3
+          L=$(dirname $(find $PWD ../../rust -name libloom_gpui.so -path '*release*' | head -1)); cd ../desktop; export LOOM_HOST_LIBRARY=$L LD_LIBRARY_PATH=$L:$LD_LIBRARY_PATH
+          xvfb-run -a swift test --filter "$(cat ../../ci-filter)" -Xswiftc -use-ld=lld -Xlinker -z -Xlinker nostart-stop-gc > ~/t.log 2>&1; s=$?
+          echo RESULT; grep -aE "error:|PLACE|TRACE|Fatal|Test Case.*(passed|failed)|Executed" ~/t.log | cut -c1-600; exit $s
