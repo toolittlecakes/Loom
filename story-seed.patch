@@ -1,0 +1,34 @@
+diff --git a/packages/TelegramHelpers/Sources/TelegramHelpers/OfflineAccountSeed.swift b/packages/TelegramHelpers/Sources/TelegramHelpers/OfflineAccountSeed.swift
+index 93249734..4abc7f7a 100644
+--- a/packages/TelegramHelpers/Sources/TelegramHelpers/OfflineAccountSeed.swift
++++ b/packages/TelegramHelpers/Sources/TelegramHelpers/OfflineAccountSeed.swift
+@@ -327,8 +327,9 @@ public enum OfflineAccountSeed {
+         transaction.closeHistoryRange(peerId: channelId, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... Int32.max)
+     }
+ 
+-    static func sampleStory(peerId: EnginePeer.Id, id: Int32, media: EngineRawMedia, text: String, timestamp: Int32, expiration: Int32) -> Stories.StoredItem {
+-        return .item(Stories.Item(id: id, timestamp: timestamp, expirationTimestamp: expiration, media: media, alternativeMediaList: [], mediaAreas: [], text: text, entities: [], views: nil, privacy: nil, isPinned: false, isExpired: false,
++    static func sampleStory(peerId: EnginePeer.Id, id: Int32, media: EngineRawMedia, text: String, marks: [(String, MessageTextEntityType)] = [], timestamp: Int32, expiration: Int32) -> Stories.StoredItem {
++        let entities = marks.map { part, type in let found = (text as NSString).range(of: part); return MessageTextEntity(range: found.location ..< found.location + found.length, type: type) }
++        return .item(Stories.Item(id: id, timestamp: timestamp, expirationTimestamp: expiration, media: media, alternativeMediaList: [], mediaAreas: [], text: text, entities: entities, views: nil, privacy: nil, isPinned: false, isExpired: false,
+                                   isPublic: false, isCloseFriends: false, isContacts: false, isSelectedContacts: false, isForwardingDisabled: false, isEdited: false, isMy: false, myReaction: nil, paid: nil, myPaidReactionCount: 0, myPaidReactionPrivacy: nil, forwardInfo: nil, music: nil, authorId: peerId, folderIds: nil))
+     }
+ 
+@@ -363,8 +364,15 @@ public enum OfflineAccountSeed {
+             let date = timestamp - Int32(index + 2) * 60
+             let stories: [Stories.StoredItem]
+             switch index {
+-            case 0: stories = [sampleStory(peerId: peer.id, id: 1, media: picture(items[0]), text: "A story from the lab", timestamp: date, expiration: expiration),
+-                               sampleStory(peerId: peer.id, id: 2, media: picture(items[1]), text: "The second story", timestamp: date + 30, expiration: expiration)]
++            case 0:
++                let hill = "We got up early in the morning and went up the hill, and from there you could see the whole city, the river with its bridges and the secret harbour behind them. Then we made tea by the lake and stayed until the sun went down over the old town."
++                let arabic = "امروز صبح زود از خواب بیدار شدیم و به کوه رفتیم. هوا بسیار خوب بود و از بالا تمام شهر دیده می‌شد. بعد کنار دریاچه چای درست کردیم و تا غروب آفتاب آنجا ماندیم و از منظره لذت بردیم."
++                let quote = "She said it on the way down and nobody wanted to answer her, because all of us knew that the summer was over and that the long road home was still ahead of us."
++                let code = "let hill = 1\nlet lake = 2\nlet city = 3"
++                stories = [sampleStory(peerId: peer.id, id: 1, media: picture(items[0]), text: hill, marks: [("got up", .Bold), ("up the hill, and from there", .TextUrl(url: "https://telegram.org")), ("secret harbour", .Spoiler)], timestamp: date, expiration: expiration),
++                           sampleStory(peerId: peer.id, id: 2, media: picture(items[1]), text: arabic, timestamp: date + 10, expiration: expiration),
++                           sampleStory(peerId: peer.id, id: 3, media: picture(items[0]), text: quote + "\nThat was the day.", marks: [(quote, .BlockQuote(isCollapsed: false))], timestamp: date + 20, expiration: expiration),
++                           sampleStory(peerId: peer.id, id: 4, media: picture(items[1]), text: code + "\nand then a few more words after the code so that it folds", marks: [(code, .Pre(language: "swift"))], timestamp: date + 30, expiration: expiration)]
+             case 1: stories = [sampleStory(peerId: peer.id, id: 1, media: storyFilm(items[2]), text: "A film from the lab", timestamp: date, expiration: expiration)]
+             default: stories = [.placeholder(Stories.Placeholder(id: 1, timestamp: date, expirationTimestamp: expiration, isCloseFriends: false, isLiveItem: false))]
+             }
