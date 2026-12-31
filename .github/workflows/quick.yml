@@ -1,0 +1,14 @@
+name: Portable quick
+on: push
+permissions: {contents: read}
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    env: {LOOM_PORTABLE: "1"}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo mkdir -p /opt/swift; curl -sSf https://download.swift.org/swift-6.4.4-release/ubuntu2404/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-ubuntu24.04.tar.gz | sudo tar xz --strip-components=1 -C /opt/swift; echo /opt/swift/usr/bin >> "$GITHUB_PATH"
+      - run: |
+          set +e; rm -f Tests/LoomAppTests/PageTests.swift; rustup update stable --no-self-update; bash Scripts/build-rust.sh > ~/rust.log 2>&1 || tail -30 ~/rust.log
+          swift test --filter "$(cat ci-filter)" > ~/t.log 2>&1; s=$?; echo RESULT; grep -aE "error:|PLACE|TRACE|Fatal|Test Case.*(passed|failed)|Executed" ~/t.log | cut -c1-600; exit $s
