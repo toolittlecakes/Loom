@@ -11,6 +11,12 @@ final class PortableFollowMotionTests: HeldMotionTestCase {
     private let field = LoomHostView(frame: .zero)
     private let place = CGRect(x: 30, y: 110, width: 80, height: 40)
 
+    private var made: [LoomView] = []
+    override func pass(_ seconds: Double, steps: Int? = nil) {
+        super.pass(seconds, steps: steps)
+        for view in made where view.window != nil { view.updateNow() }
+    }
+
     override func tearDown() {
         LoomPortableInput.shared.reducesMotion = false
         for view in window.root.subviews { view.removeFromSuperview() }
@@ -36,7 +42,9 @@ final class PortableFollowMotionTests: HeldMotionTestCase {
     private func screen(_ source: String, opacity: Bool = true, motion: Bool = true, attached: Bool = true, trust: LoomTrust = .app) throws -> LoomView {
         let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: window.root.bounds, trust: trust)
         view.media = { [field] _, _ in LoomHostedControl(field, opacity: opacity, motion: motion) }
+        view.runtime.windowClock = ({ [unowned self] in now }, { [unowned self] in now }, { [unowned self] in now })
         if attached { window.root.addSubview(view) }
+        made.append(view)
         view.updateNow()
         return view
     }
