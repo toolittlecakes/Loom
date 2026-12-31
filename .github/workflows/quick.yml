@@ -1,0 +1,11 @@
+name: Mac build
+on: push
+permissions: {contents: read}
+jobs:
+  tests:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set +e; swift --version; rustup update stable --no-self-update; bash Scripts/build-rust.sh > ~/rust.log 2>&1 || tail -30 ~/rust.log
+          swift build --target LoomUI > ~/b.log 2>&1; s=$?; echo RESULT $s; grep -aE "error:|Compiling|Build complete" ~/b.log | grep -aE "error:|complete" | cut -c1-400; tail -5 ~/b.log | cut -c1-300; exit $s
