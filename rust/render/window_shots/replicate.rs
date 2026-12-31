@@ -23,6 +23,7 @@ fn copies_move_turn_scale_and_fade_from_the_previous_one() {
     for dark in [false, true] {
         let shot = |source: &str| open(source).dark(dark).shot();
         let faded = RED.replace("#ff0000", "#ff000099");
+        let words = "HStack(spacing: 4) { Text(\"first\").font(size: 12); Text(\"next\").font(size: 12) }.frame(width: 60, height: 60)";
         for (replicate, mark, expected) in [
             ("count: 1, x: 30", DOT, placed("", DOT)),
             ("count: 3, x: 20, y: -10", DOT, copies(&["", ".offset(x: 20, y: -10)", ".offset(x: 40, y: -20)"])),
@@ -30,6 +31,7 @@ fn copies_move_turn_scale_and_fade_from_the_previous_one() {
             ("count: 2, x: 40, scale: 0.5", DOT, copies(&["", ".scale(0.5).offset(x: 40)"])),
             ("count: 2, x: 40, opacity: -0.4", RED, placed("", &format!("ZStack {{ {RED}\n{faded}.offset(x: 40) }}"))),
             ("count: 9, x: 40, opacity: -1", RED, placed("", RED)),
+            ("count: 3, rotation: 30", words, placed("", &format!("ZStack {{ {words}\n{words}.rotation(30)\n{words}.rotation(60) }}"))),
         ] {
             assert_eq!(shot(&placed(&format!(".replicate({replicate})"), mark)), shot(&expected), "{replicate}");
         }
