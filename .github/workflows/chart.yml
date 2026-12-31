@@ -1,0 +1,35 @@
+name: Chart
+on: push
+permissions: {contents: read}
+jobs:
+  swift:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest]
+        side: [patch, base]
+        part: [ui]
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - if: matrix.side == 'base'
+        shell: bash
+        run: git checkout $(cat chart-base) -- Sources Tests Devkit rust
+      - if: runner.os == 'macOS'
+        run: sudo xcode-select --switch $(ls -d /Applications/Xcode_26*.app | sort -V | tail -1); swift --version
+      - if: runner.os == 'Linux'
+        run: |
+          sudo mkdir -p /opt/swift; curl -sSf https://download.swift.org/swift-6.4.4-release/ubuntu2404/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-ubuntu24.04.tar.gz | sudo tar xz --strip-components=1 -C /opt/swift; echo /opt/swift/usr/bin >> "$GITHUB_PATH"
+      - uses: compnerd/gha-setup-swift@main
+        if: runner.os == 'Windows'
+        with: {swift-version: swift-6.4.4-release, swift-build: 6.4.4-RELEASE}
+      - shell: bash
+        run: |
+          set +e; flags=(); [ "$RUNNER_OS" != macOS ] || flags=(-Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types)
+          [ "$RUNNER_OS" != Windows ] || flags=(-Xlinker /STACK:8388608)
+          F='Accessibility|Spoken|Chart'
+          [ ${{ matrix.part }} = core ] || F='AccessibilityMenuTests|MediaFollowsScrollTests'
+          rustup update stable --no-self-update; bash Scripts/build-rust.sh > ~/rust.log 2>&1 || tail -30 ~/rust.log; export MSYS2_ARG_CONV_EXCL=/STACK:; swift test --filter "$F" "${flags[@]}" > ~/swift.log 2>&1; s=$?
+          [ ${{ matrix.part }} = core ] || true
+          grep -E "error:|: warning: .*never used|failed|Executed" ~/swift.log | sort -u | tail -60; [ $s = 0 ] || tail -40 ~/swift.log; exit $s
