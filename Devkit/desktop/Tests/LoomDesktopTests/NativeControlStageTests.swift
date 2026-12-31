@@ -245,4 +245,107 @@ final class NativeControlStageTests: OpenStageTestCase {
         XCTAssertEqual(inside.shakes, 0)
         XCTAssertFalse(view.window?.focusTarget === inside.field)
     }
+
+    private final class Made: LoomSecretInput, LoomHostProvider, LoomFocusProvider {
+        let field: LoomHostView
+        var nativeHost: LoomHost { field }
+        var focusTarget: LoomFocusTarget? { field }
+        var onSubmit: ((String) -> Void)?
+        let changed: (Value) -> Void
+        var texts: [String] = []
+        var secretText = ""
+        init(_ field: LoomHostView, _ changed: @escaping (Value) -> Void) { (self.field, self.changed) = (field, changed) }
+        func update(_ element: Element, theme: LoomTheme, animated: Bool) { texts.append(element.style.text) }
+        func shake() {}
+        func shake(silent: Bool) {}
+        func setSecretText(_ text: String) { secretText = text }
+        func submitSecretText() { onSubmit?(secretText) }
+    }
+
+    private var made: [String: Made] = [:]
+
+    private func making(_ kinds: Set<NodeKind>, _ theme: LoomTheme = .light) -> LoomUIContext {
+        LoomUIContext(theme: theme, localize: { $0 }, nativeControls: kinds, makeNativeControl: { [unowned self] element, changed in
+            guard kinds.contains(element.kind) else { return nil }
+            let control = Made(LoomHostView(frame: .zero), changed)
+            made[element.style.id] = control
+            return control
+        }, measureNativeControl: { element, _ in element.kind == .textField ? CGSize(width: 120, height: 33) : nil })
+    }
+
+    func testProbePlaces() throws {
+        let (view, _) = try show("""
+        state name = "Ann"
+        state on = false
+        VStack(spacing: 0) {
+            Toggle(value: on).padding(h: 20).frame(width: 200, height: 40).id("toggle")
+            TextField("Name", text: $name).padding(h: 20).frame(width: 200, height: 40).id("name")
+        }
+        """, making([.toggle, .textField]))
+        draw()
+        for id in ["toggle", "name"] { print("PLACE \(id) field \(String(describing: made[id]?.field.frame)) whole \(view.element(id: id).map(view.absoluteFrame) as Any) rect \(view.element(id: id).map(view.rect) as Any)") }
+        XCTAssertEqual(made["name"]?.texts.last, "Ann")
+        view.runtime.set("name", .string("Bob"))
+        draw()
+        XCTAssertEqual(made["name"]?.texts.last, "Bob")
+    }
+
+    func testProbeParentTap() throws {
+        let (view, _) = try show("""
+        state log = []
+        VStack {
+            Toggle(value: false).onTap { log = log + ["toggle"] }.id("own")
+            HStack { Toggle(value: false).id("inner") }.onTap { log = log + ["row"] }
+        }
+        """, making([.toggle]))
+        draw()
+        print("PLACE made \(made.keys.sorted())")
+        try XCTUnwrap(made["inner"]).changed(.bool(true))
+        print("PLACE after inner \(view.runtime.value(of: "log") as Any)")
+        try XCTUnwrap(made["own"]).changed(.bool(true))
+        XCTAssertEqual(view.runtime.value(of: "log"), .list([.string("row"), .string("toggle")]))
+    }
+
+    func testProbeFocus() throws {
+        let source = """
+        state name = ""
+        state city = ""
+        VStack { Text(focusedField).id("told"); TextField("Name", text: $name).id("name"); TextField("City", text: $city).id("city") }
+        """
+        let (view, _) = try show(source, making([.textField]))
+        draw()
+        XCTAssertTrue(view.firstTextInputResponder() === made["name"]?.field, "first")
+        XCTAssertTrue(view.textInputResponder(id: "city") === made["city"]?.field, "named")
+        XCTAssertTrue(view.focusField(id: "city"))
+        XCTAssertTrue(view.window?.focusTarget === made["city"]?.field)
+        XCTAssertEqual(view.focusedFieldId, "city")
+        XCTAssertEqual(view.runtime.value(of: "$focusedField"), .string("city"))
+        let before = made["city"]
+        view.update(context: making([.textField], .dark))
+        draw()
+        XCTAssertFalse(made["city"] === before, "made anew")
+        XCTAssertNil(before?.field.superview)
+        XCTAssertTrue(view.window?.focusTarget === made["city"]?.field, "focus kept")
+        view.window?.makeFirstResponder(nil)
+        XCTAssertEqual(view.runtime.value(of: "$focusedField"), .string(""))
+    }
+
+    func testProbeSecret() throws {
+        let (view, _) = try show("""
+        state log = []
+        TextField("Password").secretField("password").onChange { log = log + [newValue] }.onTap { log = log + ["sent"] }.id("password")
+        """, making([.textField]))
+        draw()
+        let input = try XCTUnwrap(made["password"]), secret = view.secretField("password")
+        var sent: [String] = []
+        secret.onSubmit = { sent.append($0) }
+        input.secretText = "hunter2"
+        input.changed(.string("hunter2"))
+        XCTAssertEqual(secret.text, "hunter2")
+        XCTAssertTrue(secret.focus())
+        XCTAssertTrue(view.window?.focusTarget === input.field)
+        secret.submit()
+        XCTAssertEqual(sent, ["hunter2"])
+        XCTAssertEqual(view.runtime.value(of: "log"), .list([LoomSecretEdit.report("hunter2"), .string("sent")]))
+    }
 }
