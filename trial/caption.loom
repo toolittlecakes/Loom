@@ -1,0 +1,86 @@
+import entities from "./entities.loom"
+import text
+import "./words.loom"
+
+func captionInk() = ["color": "text"]
+func captionLink() = ["color": "text", "underline": true]
+func captionStyle() = ["bold": ["weight": "bold"], "code": ["mono": true, "color": "text"], "url": captionLink(), "email": captionLink(), "mention": captionLink(),
+    "hashtag": captionLink(), "textUrl": captionLink(), "textMention": captionLink(), "botCommand": captionInk(), "phone": captionInk(), "bankCard": captionInk(),
+    "tonAddress": captionInk(), "custom": captionInk()]
+
+func captionRuns(f, marks) = map(textRuns(f.text, marks) ?? [], s => [...s, "color": "text", "emoji": s.emoji == nil ? nil : f.emoji[s.emoji]])
+func captionInset(marks, at) = count(filter(marks, m => m.quote != nil && m.offset <= at && at < m.offset + m.length)) > 0 ? 28 : 0
+func shownEnd(clusters) = count(clusters) == 0 ? 0 : max(map(clusters, c => c.index + c.length))
+func captionEnd(f, marks, start, room) = start + shownEnd(filter(text.clusters(textRuns(f.text, marks + [["offset": 0, "length": start, "replacement": ""]]) ?? [], f.size, room - captionInset(marks, start), 1), c => c.index >= 0 && !c.truncation && trim(c.text) != ""))
+func captionCut(marks, end) = map(filter(marks, m => m.offset < end), m => [...m, "length": min(m.offset + m.length, end) - m.offset]) + [["offset": end, "length": 1000000, "replacement": "…"]]
+
+func captionLayout(f, old, w) {
+    let room = max(1, w - 20)
+    let marks = entities.marks(f.entities, captionStyle())
+    let whole = captionRuns(f, marks)
+    let overflows = !f.revealed && text.measure(whole, ["size": f.size, "rendered": true], room)[2] > 2
+    let lines = overflows ? text.lines(whole, f.size, room - captionInset(marks, 0)) : []
+    let label = [["text": "Show more", "weight": "bold", "color": "text"]]
+    let extent = overflows ? text.measure(label, ["size": f.size]) : [0, 0]
+    let shown = overflows ? captionRuns(f, captionCut(marks, captionEnd(f, marks, lines[1].index, room - extent[0]))) : whole
+    let size = text.measure(shown, ["size": f.size, "rendered": true], room)
+    let same = old.on && old.source == f.text
+    let changed = !same || old.lines != size[2]
+    let more = overflows ? ["text": label, "w": extent[0], "h": extent[1], "rtl": last(text.frames(shown, f.size, room, 2)).rtl] : nil
+    return [...f, "source": f.text, "text": shown, "textW": size[0], "textH": size[1], "lines": size[2], "overflows": overflows, "more": more,
+        "serial": (old.serial ?? 0) + (changed ? 1 : 0), "appear": f.animated && changed && !same,
+        "endsLeft": overflows ? more.rtl : f.revealed && same && old.endsLeft == true, "h": min(size[1] + 20, 228)]
+}
+
+
+VStack(spacing: 10, alignment: .leading) {
+    let latin = captionLayout(storyWords(["on": true, "revealed": false, "animated": false, "text": "We got up early in the morning and went up the hill, and from there you could see the whole city.", "entities": [["type": "bold", "offset": 3, "length": 6], ["type": "url", "offset": 40, "length": 40]], "emoji": [:], "size": 14, "spoken": ""]), [:], 260)
+    ZStack(alignment: .topLeading) {
+        Rect().fill("#ffe0e0").frame(width: latin.textW, height: latin.textH).margin(leading: latin.endsLeft ? 240 - latin.textW : 0)
+        Text(spans: latin.text).font(size: 14).textAlign(.natural).frame(width: latin.textW, height: latin.textH).margin(leading: latin.endsLeft ? 240 - latin.textW : 0).id("text.latin")
+        if latin.more != nil { Text(spans: latin.more.text).font(size: 14).frame(width: latin.more.w, height: latin.more.h).margin(leading: latin.endsLeft ? 0 : 240 - latin.more.w, top: latin.textH - latin.more.h) }
+    }.frame(width: 240)
+    Text("latin " + str([latin.textW, latin.textH, latin.lines, latin.overflows]) + join(map(latin.text, s => (s.link ?? "-") + (s.quote.link ?? "")), " ")).font(size: 9).id("info.latin")
+    let open = captionLayout(storyWords(["on": true, "revealed": true, "animated": false, "text": "We got up early in the morning and went up the hill, and from there you could see the whole city.", "entities": [["type": "url", "offset": 40, "length": 12]], "emoji": [:], "size": 14, "spoken": ""]), [:], 260)
+    ZStack(alignment: .topLeading) {
+        Rect().fill("#ffe0e0").frame(width: open.textW, height: open.textH).margin(leading: open.endsLeft ? 240 - open.textW : 0)
+        Text(spans: open.text).font(size: 14).textAlign(.natural).frame(width: open.textW, height: open.textH).margin(leading: open.endsLeft ? 240 - open.textW : 0).id("text.open")
+        if open.more != nil { Text(spans: open.more.text).font(size: 14).frame(width: open.more.w, height: open.more.h).margin(leading: open.endsLeft ? 0 : 240 - open.more.w, top: open.textH - open.more.h) }
+    }.frame(width: 240)
+    Text("open " + str([open.textW, open.textH, open.lines, open.overflows]) + join(map(open.text, s => (s.link ?? "-") + (s.quote.link ?? "")), " ")).font(size: 9).id("info.open")
+    let arabic = captionLayout(storyWords(["on": true, "revealed": false, "animated": false, "text": "امروز صبح زود از خواب بیدار شدیم و به کوه رفتیم. هوا بسیار خوب بود و از بالا تمام شهر دیده میشد.", "entities": [], "emoji": [:], "size": 14, "spoken": ""]), [:], 260)
+    ZStack(alignment: .topLeading) {
+        Rect().fill("#ffe0e0").frame(width: arabic.textW, height: arabic.textH).margin(leading: arabic.endsLeft ? 240 - arabic.textW : 0)
+        Text(spans: arabic.text).font(size: 14).textAlign(.natural).frame(width: arabic.textW, height: arabic.textH).margin(leading: arabic.endsLeft ? 240 - arabic.textW : 0).id("text.arabic")
+        if arabic.more != nil { Text(spans: arabic.more.text).font(size: 14).frame(width: arabic.more.w, height: arabic.more.h).margin(leading: arabic.endsLeft ? 0 : 240 - arabic.more.w, top: arabic.textH - arabic.more.h) }
+    }.frame(width: 240)
+    Text("arabic " + str([arabic.textW, arabic.textH, arabic.lines, arabic.overflows]) + join(map(arabic.text, s => (s.link ?? "-") + (s.quote.link ?? "")), " ")).font(size: 9).id("info.arabic")
+    let breaks = captionLayout(storyWords(["on": true, "revealed": false, "animated": false, "text": "One\nTwo\nThree", "entities": [], "emoji": [:], "size": 14, "spoken": ""]), [:], 260)
+    ZStack(alignment: .topLeading) {
+        Rect().fill("#ffe0e0").frame(width: breaks.textW, height: breaks.textH).margin(leading: breaks.endsLeft ? 240 - breaks.textW : 0)
+        Text(spans: breaks.text).font(size: 14).textAlign(.natural).frame(width: breaks.textW, height: breaks.textH).margin(leading: breaks.endsLeft ? 240 - breaks.textW : 0).id("text.breaks")
+        if breaks.more != nil { Text(spans: breaks.more.text).font(size: 14).frame(width: breaks.more.w, height: breaks.more.h).margin(leading: breaks.endsLeft ? 0 : 240 - breaks.more.w, top: breaks.textH - breaks.more.h) }
+    }.frame(width: 240)
+    Text("breaks " + str([breaks.textW, breaks.textH, breaks.lines, breaks.overflows]) + join(map(breaks.text, s => (s.link ?? "-") + (s.quote.link ?? "")), " ")).font(size: 9).id("info.breaks")
+    let code = captionLayout(storyWords(["on": true, "revealed": true, "animated": false, "text": "say\nlet a = 1\nand more", "entities": [["type": "pre", "language": "swift", "offset": 4, "length": 9]], "emoji": [:], "size": 14, "spoken": ""]), [:], 260)
+    ZStack(alignment: .topLeading) {
+        Rect().fill("#ffe0e0").frame(width: code.textW, height: code.textH).margin(leading: code.endsLeft ? 240 - code.textW : 0)
+        Text(spans: code.text).font(size: 14).textAlign(.natural).frame(width: code.textW, height: code.textH).margin(leading: code.endsLeft ? 240 - code.textW : 0).id("text.code")
+        if code.more != nil { Text(spans: code.more.text).font(size: 14).frame(width: code.more.w, height: code.more.h).margin(leading: code.endsLeft ? 0 : 240 - code.more.w, top: code.textH - code.more.h) }
+    }.frame(width: 240)
+    Text("code " + str([code.textW, code.textH, code.lines, code.overflows]) + join(map(code.text, s => (s.link ?? "-") + (s.quote.link ?? "")), " ")).font(size: 9).id("info.code")
+    let quote = captionLayout(storyWords(["on": true, "revealed": false, "animated": false, "text": "Then a quote that is quite long and does not fit into two lines of this caption at all, no", "entities": [["type": "quote", "offset": 0, "length": 89]], "emoji": [:], "size": 14, "spoken": ""]), [:], 260)
+    ZStack(alignment: .topLeading) {
+        Rect().fill("#ffe0e0").frame(width: quote.textW, height: quote.textH).margin(leading: quote.endsLeft ? 240 - quote.textW : 0)
+        Text(spans: quote.text).font(size: 14).textAlign(.natural).frame(width: quote.textW, height: quote.textH).margin(leading: quote.endsLeft ? 240 - quote.textW : 0).id("text.quote")
+        if quote.more != nil { Text(spans: quote.more.text).font(size: 14).frame(width: quote.more.w, height: quote.more.h).margin(leading: quote.endsLeft ? 0 : 240 - quote.more.w, top: quote.textH - quote.more.h) }
+    }.frame(width: 240)
+    Text("quote " + str([quote.textW, quote.textH, quote.lines, quote.overflows]) + join(map(quote.text, s => (s.link ?? "-") + (s.quote.link ?? "")), " ")).font(size: 9).id("info.quote")
+    let emoji = captionLayout(storyWords(["on": true, "revealed": true, "animated": false, "text": "A 👨‍👩‍👧 x.org today and more words", "entities": [["type": "customEmoji", "fileId": "7", "offset": 2, "length": 8], ["type": "url", "offset": 11, "length": 5], ["type": "date", "date": 1700000000, "offset": 17, "length": 5]], "emoji": [:], "size": 14, "spoken": ""]), [:], 260)
+    ZStack(alignment: .topLeading) {
+        Rect().fill("#ffe0e0").frame(width: emoji.textW, height: emoji.textH).margin(leading: emoji.endsLeft ? 240 - emoji.textW : 0)
+        Text(spans: emoji.text).font(size: 14).textAlign(.natural).frame(width: emoji.textW, height: emoji.textH).margin(leading: emoji.endsLeft ? 240 - emoji.textW : 0).id("text.emoji")
+        if emoji.more != nil { Text(spans: emoji.more.text).font(size: 14).frame(width: emoji.more.w, height: emoji.more.h).margin(leading: emoji.endsLeft ? 0 : 240 - emoji.more.w, top: emoji.textH - emoji.more.h) }
+    }.frame(width: 240)
+    Text("emoji " + str([emoji.textW, emoji.textH, emoji.lines, emoji.overflows]) + join(map(emoji.text, s => (s.link ?? "-") + (s.quote.link ?? "")), " ")).font(size: 9).id("info.emoji")
+}.padding(10).background("white")

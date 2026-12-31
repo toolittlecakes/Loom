@@ -1,0 +1,21 @@
+name: Rust checks
+on: push
+permissions: {contents: read}
+jobs:
+  fold:
+    runs-on: ${{ matrix.os }}
+    strategy: {fail-fast: false, matrix: {os: [ubuntu-latest]}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with: {workspaces: Devkit/gpui, cache-on-failure: true}
+      - shell: bash
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq fonts-noto-core fonts-noto-color-emoji libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config mesa-vulkan-drivers libegl1 libgl1-mesa-dri > /dev/null
+          rustup update stable --no-self-update
+          cargo build --locked --manifest-path Devkit/gpui/Cargo.toml --features desktop-tools --bin loom-tools
+          B=Devkit/gpui/target/debug/loom-tools; mkdir -p out; n=0
+          for f in fold rows caption; do $B check trial/$f.loom | grep -v workPer || true; $B tree trial/$f.loom > out/$f.txt 2>&1 || n=1; $B shot trial/$f.loom out/$f.png || n=1; done; exit $n
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: fold, path: out}

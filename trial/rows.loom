@@ -1,0 +1,139 @@
+import entities from "./entities.loom"
+import text
+
+let streamBodyWidth = 200
+
+func streamLabel(id, value, size, weight, ink) {
+    let spans = [["text": value, "size": size, "weight": weight, "color": ink]]
+    let extent = text.measure(spans, ["size": size, "rendered": true], 1000, 1)
+    return ["id": id, "s": spans, "size": size, "w": extent[0], "h": extent[1]]
+}
+
+func streamPrice(price) {
+    let size = price.alone ? 13 : 11
+    let ink = price.alone ? "#ffffff" : "#ffffff99"
+    let style = ["size": 13, "rendered": true]
+    let star = text.measure([["text": "🤡", "size": 13]], style, 1000, 1)
+    let gap = ["text": "🤡", "size": 13, "color": "#00000000"]
+    let spans = [gap, ["text": price.text, "size": size, "color": ink]]
+    let extent = text.measure(spans, style, 1000, 1)
+    let lead = price.alone ? (extent[0] - text.size(spans, style, 1000, 1)[0]) / 2 : 0
+    let key = price.alone ? "amount" : "badge"
+    return ["id": key, "s": spans, "lead": lead, "w": extent[0], "h": extent[1],
+        "icon": ["id": key + "Star", "n": price.star, "x": price.alone ? lead - 1 : 0, "y": price.alone ? 0 : 1, "w": star[0], "h": star[1]]]
+}
+
+func streamStyle(c) = ["inert": true, "bold": ["weight": "bold"], "link": ["color": c.link], "date": ["color": c.link], "quoteColor": c.link,
+    "code": ["mono": true, "color": c.code], "pre": ["mono": true, "color": c.pre]]
+
+func streamSpans(r) = map(entities.spans(r.text, r.entities, streamStyle(r.colors)), s => s.emoji == nil ? s : [...s, "emoji": r.emoji[s.emoji]])
+
+func streamAfterName(spans, words, lead) {
+    let opening = first(text.lines(spans, 13, streamBodyWidth - lead)) ?? ["length": 0, "width": 0]
+    let rest = text.measure(textRuns(words, [["offset": 0, "length": opening.length, "replacement": ""]]) ?? [], ["size": 13, "rendered": true], streamBodyWidth)
+    let line = text.measure("X", ["size": 13, "rendered": true])[1]
+    return ["w": max(lead + ceil(opening.width), rest[0]), "h": line + rest[1], "lines": 1 + rest[2]]
+}
+
+func streamBody(r, name) {
+    let spans = streamSpans(r)
+    let lead = r.blur ? 0 : name.w + 5
+    let whole = text.measure(spans, ["size": 13, "rendered": true], streamBodyWidth)
+    let box = lead == 0 ? ["w": whole[0], "h": whole[1], "lines": whole[2]] : streamAfterName(spans, r.text, lead)
+    return [...box, "id": "body", "s": spans, "ink": r.ink, "indent": lead, "limit": streamBodyWidth]
+}
+
+func streamParts(r) {
+    let name = streamLabel("name", (r.rank == nil ? "" : "     ") + r.title, 13, "medium", r.ink)
+    let price = r.price == nil ? nil : streamPrice(r.price)
+    return [...r, "name": name, "body": r.text == nil ? nil : streamBody(r, name),
+        "amount": r.price.alone ? price : nil, "badge": r.price.alone ? nil : price,
+        "admin": r.blur ? streamLabel("admin", l10n("Story.LiveStream.Message.Admin"), 11, "regular", r.dim) : nil,
+        "rank": r.rank == nil ? nil : streamLabel("position", r.rank, 10, "regular", "#000000")]
+}
+
+func streamBubble(raw) {
+    let r = raw.title == nil ? raw : streamParts(raw)
+    let body = r.body
+    let name = r.name
+    let live = r.live
+    let admin = r.admin
+    let amount = r.amount
+    let badge = r.badge
+    let crown = r.crown
+    let height = max(32, 10 + (body.h ?? 0)) + (r.blur ? name.h : 0)
+    let bubble = height - 6
+    let extra = (live == nil ? 0 : live.w + 2) + (admin == nil ? 0 : admin.w + 8)
+    let width = 40 + max(extra + name.w, body.w ?? 0) + (amount == nil ? 0 : amount.w + 6) + (badge == nil ? 0 : badge.w + 2)
+    let y = r.blur ? 4 : round((bubble - (body.h ?? 0)) / 2)
+    let glow = !r.blur && !r.spark
+    let texts = [[...name, "x": 32, "y": y, "glow": glow]] + (body == nil ? [] : [[...body, "x": 32, "y": r.blur ? name.h + 8 : y, "glow": glow]])
+    let chip = amount == nil ? nil : ["id": "amount", "x": name.w + 36, "y": round((bubble - amount.h - 4) / 2),
+        "w": amount.w + 6, "h": amount.h + 4, "r": (amount.h + 4) / 2]
+    let stars = amount != nil ? [...amount, "x": chip.x + 3 + amount.lead, "y": chip.y + 2] :
+        badge != nil ? [...badge, "x": width - badge.w - 8, "y": bubble - badge.h - 3] : nil
+    let crownY = body.lines == 1 ? 4 : 1
+    let icons = (stars == nil ? [] : [[...stars.icon, "x": stars.x + stars.icon.x, "y": stars.y + stars.icon.y]]) +
+        (live == nil ? [] : [[...live, "x": name.w + 34, "y": y + 2]]) +
+        (crown == nil ? [] : [[...crown, "x": 29, "y": crownY]])
+    let labels = (stars == nil ? [] : [stars]) + (admin == nil ? [] : [[...admin, "x": width - admin.w - 6, "y": y + 2]]) +
+        (crown == nil ? [] : [[...r.rank, "x": 29 + round((crown.w - r.rank.w) / 2), "y": crownY + round((crown.h - r.rank.h) / 2)]])
+    return [...r, "h": height, "bw": width, "bh": bubble, "av": [...r.av, "x": 2, "y": r.blur || height == 32 ? 2 : y],
+        "texts": texts, "icons": icons, "chips": chip == nil ? [] : [chip], "labels": labels,
+        "value": join(filter([r.message, r.stars], part => part != nil && part != ""), "\n")]
+}
+
+func streamPinned(f) {
+    let name = streamLabel("name", f.title, 13, "medium", "white")
+    let width = 42 + name.w
+    let remain = max(0, f.date + f.lifetime - f.now)
+    let progress = remain == 0 ? 0 : f.lifetime <= 0 ? 1 : min(1, remain / f.lifetime)
+    return [...f, "w": 56 + name.w, "cw": width, "pw": floor(width * progress * f.scale) / f.scale, "remain": remain,
+        "av": [...f.av, "x": 2, "y": 4], "texts": [[...name, "x": 32, "y": round((30 - name.h) / 2)]]]
+}
+
+
+VStack(spacing: 8, alignment: .leading) {
+    let one = streamParts(["title": "Ada Lovelace", "ink": "#000000", "dim": "#808080", "text": "Hi", "entities": [], "emoji": [:], "colors": ["link": "#0060ff", "code": "#008000", "pre": "#806000"]])
+    ZStack(alignment: .topLeading) {
+        Rect().fill("#ffe0e0").frame(width: one.body.w, height: one.body.h)
+        Text(spans: one.name.s).font(size: 13).lineLimit(1).opacity(one.blur ? 0 : 1)
+        Text(spans: one.body.s).color("black").font(size: 13).textAlign(.natural).firstLineIndent(one.body.indent).frame(maxWidth: one.body.limit).id("body.one")
+    }.id("row.one")
+    Text("one " + str([one.body.w, one.body.h, one.body.lines, one.body.indent])).font(size: 9).id("info.one")
+    let long = streamParts(["title": "Ada Lovelace", "ink": "#000000", "dim": "#808080", "text": "We made tea by the lake and then went up the hill to see the whole city from there", "entities": [], "emoji": [:], "colors": ["link": "#0060ff", "code": "#008000", "pre": "#806000"]])
+    ZStack(alignment: .topLeading) {
+        Rect().fill("#ffe0e0").frame(width: long.body.w, height: long.body.h)
+        Text(spans: long.name.s).font(size: 13).lineLimit(1).opacity(long.blur ? 0 : 1)
+        Text(spans: long.body.s).color("black").font(size: 13).textAlign(.natural).firstLineIndent(long.body.indent).frame(maxWidth: long.body.limit).id("body.long")
+    }.id("row.long")
+    Text("long " + str([long.body.w, long.body.h, long.body.lines, long.body.indent])).font(size: 9).id("info.long")
+    let links = streamParts(["title": "Ada Lovelace", "ink": "#000000", "dim": "#808080", "text": "see x.org and a secret word here right now", "entities": [["type": "url", "offset": 4, "length": 5], ["type": "spoiler", "offset": 16, "length": 6], ["type": "bold", "offset": 32, "length": 4]], "emoji": [:], "colors": ["link": "#0060ff", "code": "#008000", "pre": "#806000"]])
+    ZStack(alignment: .topLeading) {
+        Rect().fill("#ffe0e0").frame(width: links.body.w, height: links.body.h)
+        Text(spans: links.name.s).font(size: 13).lineLimit(1).opacity(links.blur ? 0 : 1)
+        Text(spans: links.body.s).color("black").font(size: 13).textAlign(.natural).firstLineIndent(links.body.indent).frame(maxWidth: links.body.limit).id("body.links")
+    }.id("row.links")
+    Text("links " + str([links.body.w, links.body.h, links.body.lines, links.body.indent])).font(size: 9).id("info.links")
+    let arabic = streamParts(["title": "Ada Lovelace", "ink": "#000000", "dim": "#808080", "text": "هوا بسیار خوب بود و از بالا تمام شهر دیده میشد بعد کنار دریاچه چای درست کردیم", "entities": [], "emoji": [:], "colors": ["link": "#0060ff", "code": "#008000", "pre": "#806000"]])
+    ZStack(alignment: .topLeading) {
+        Rect().fill("#ffe0e0").frame(width: arabic.body.w, height: arabic.body.h)
+        Text(spans: arabic.name.s).font(size: 13).lineLimit(1).opacity(arabic.blur ? 0 : 1)
+        Text(spans: arabic.body.s).color("black").font(size: 13).textAlign(.natural).firstLineIndent(arabic.body.indent).frame(maxWidth: arabic.body.limit).id("body.arabic")
+    }.id("row.arabic")
+    Text("arabic " + str([arabic.body.w, arabic.body.h, arabic.body.lines, arabic.body.indent])).font(size: 9).id("info.arabic")
+    let word = streamParts(["title": "Ada Lovelace", "ink": "#000000", "dim": "#808080", "text": "Donaudampfschifffahrtselektrizitaeten is a word", "entities": [], "emoji": [:], "colors": ["link": "#0060ff", "code": "#008000", "pre": "#806000"]])
+    ZStack(alignment: .topLeading) {
+        Rect().fill("#ffe0e0").frame(width: word.body.w, height: word.body.h)
+        Text(spans: word.name.s).font(size: 13).lineLimit(1).opacity(word.blur ? 0 : 1)
+        Text(spans: word.body.s).color("black").font(size: 13).textAlign(.natural).firstLineIndent(word.body.indent).frame(maxWidth: word.body.limit).id("body.word")
+    }.id("row.word")
+    Text("word " + str([word.body.w, word.body.h, word.body.lines, word.body.indent])).font(size: 9).id("info.word")
+    let admin = streamParts(["title": "Ada Lovelace", "ink": "#000000", "dim": "#808080", "text": "We made tea by the lake and then went up the hill to see it", "entities": [], "emoji": [:], "colors": ["link": "#0060ff", "code": "#008000", "pre": "#806000"], "blur": true])
+    ZStack(alignment: .topLeading) {
+        Rect().fill("#ffe0e0").frame(width: admin.body.w, height: admin.body.h)
+        Text(spans: admin.name.s).font(size: 13).lineLimit(1).opacity(admin.blur ? 0 : 1)
+        Text(spans: admin.body.s).color("black").font(size: 13).textAlign(.natural).firstLineIndent(admin.body.indent).frame(maxWidth: admin.body.limit).id("body.admin")
+    }.id("row.admin")
+    Text("admin " + str([admin.body.w, admin.body.h, admin.body.lines, admin.body.indent])).font(size: 9).id("info.admin")
+}.padding(10).background("white")
