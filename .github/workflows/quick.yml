@@ -1,0 +1,18 @@
+name: Rust checks
+on: push
+permissions: {contents: read}
+jobs:
+  rust:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        run: ["-p loom-bridge --lib -- media_slots waves_and_shakes"]
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: |
+          [ $RUNNER_OS = Linux ] && sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config > /dev/null
+          rustup update stable --no-self-update
+          cargo test --manifest-path rust/Cargo.toml --locked ${{ matrix.run }}
