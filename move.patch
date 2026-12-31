@@ -1,0 +1,136 @@
+diff --git a/packages/StoriesUI/Sources/StoriesUI/Loom/stories.stream.messages.test.loom b/packages/StoriesUI/Sources/StoriesUI/Loom/stories.stream.messages.test.loom
+index c948babd..b7da302a 100644
+--- a/packages/StoriesUI/Sources/StoriesUI/Loom/stories.stream.messages.test.loom
++++ b/packages/StoriesUI/Sources/StoriesUI/Loom/stories.stream.messages.test.loom
+@@ -133,4 +133,6 @@ test "a comment shows its links, hidden words and emoji and opens nothing" {
+     expect(call("streamParts", [["title": "Ada", "ink": "#ffffff", "text": "a secret", "entities": [["type": "spoiler", "offset": 2, "length": 6]], "emoji": ["7": "frames:k:once"], "colors": ["link": "#0000ff", "code": "#00ff00", "pre": "#ffff00"]]]).body.s[1].spoiler)
+     expect(call("streamParts", [["title": "Ada", "ink": "#ffffff", "text": "a X", "entities": [["type": "customEmoji", "fileId": "7", "offset": 2, "length": 1]], "emoji": ["7": "frames:k:once"], "colors": ["link": "#0000ff", "code": "#00ff00", "pre": "#ffff00"]]]).body.s[1].emoji == "frames:k:once")
+     expect(call("streamParts", [["title": "Ada", "ink": "#ffffff", "text": "a X", "entities": [["type": "customEmoji", "fileId": "8", "offset": 2, "length": 1]], "emoji": ["7": "frames:k:once"], "colors": ["link": "#0000ff", "code": "#00ff00", "pre": "#ffff00"]]]).body.s[1].emoji == nil)
++    expect(call("streamParts", [["title": "Ada", "ink": "#ffffff", "text": "so be it", "entities": [["type": "quote", "offset": 0, "length": 8]], "emoji": ["7": "frames:k:once"], "colors": ["link": "#0000ff", "code": "#00ff00", "pre": "#ffff00"]]]).body.s[0].quote.icon == "theme:Icon_Quote")
++    expect(call("streamParts", [["title": "Ada", "ink": "#ffffff", "text": "let a", "entities": [["type": "pre", "language": "swift", "offset": 0, "length": 5], ["offset": 0, "length": 3, "color": "#4F9CFFFF"]], "emoji": ["7": "frames:k:once"], "colors": ["link": "#0000ff", "code": "#00ff00", "pre": "#ffff00"]]]).body.s == [["text": "let", "mono": true, "color": "#4F9CFFFF"], ["text": " a", "mono": true, "color": "#ffff00"]])
+ }
+diff --git a/packages/StoriesUI/Sources/StoriesUI/Loom/stories.stream.row.loom b/packages/StoriesUI/Sources/StoriesUI/Loom/stories.stream.row.loom
+index d9992fd3..1fa7cb47 100644
+--- a/packages/StoriesUI/Sources/StoriesUI/Loom/stories.stream.row.loom
++++ b/packages/StoriesUI/Sources/StoriesUI/Loom/stories.stream.row.loom
+@@ -27,7 +27,7 @@ func streamPrice(price) {
+ func streamStyle(c) = ["inert": true, "bold": ["weight": "bold"], "link": ["color": c.link], "custom": ["color": c.link], "quoteColor": c.link,
+     "code": ["mono": true, "color": c.code], "pre": ["mono": true, "color": c.pre]]
+ 
+-func streamSpans(r) = map(entities.spans(r.text, r.entities, streamStyle(r.colors)), s => s.emoji == nil ? s : [...s, "emoji": r.emoji[s.emoji]])
++func streamSpans(r) = map(entities.spans(r.text, r.entities, streamStyle(r.colors)), s => s.emoji == nil ? quoted(s) : [...quoted(s), "emoji": r.emoji[s.emoji]])
+ 
+ func streamAfterName(spans, words, lead) {
+     let opening = first(text.lines(spans, 13, streamBodyWidth - lead)) ?? ["length": 0, "width": 0]
+diff --git a/packages/StoriesUI/Sources/StoriesUI/Loom/stories.text.loom b/packages/StoriesUI/Sources/StoriesUI/Loom/stories.text.loom
+index 8a0661df..f7caf134 100644
+--- a/packages/StoriesUI/Sources/StoriesUI/Loom/stories.text.loom
++++ b/packages/StoriesUI/Sources/StoriesUI/Loom/stories.text.loom
+@@ -9,3 +9,5 @@ func placedEntity(list, e) = [...e, "type": e.type == "date" ? "custom" : e.type
+     "offset": placed(list, e.offset), "length": placed(list, e.offset + e.length) - placed(list, e.offset)]
+ 
+ func storyWords(f) = [...f, "text": pictured(f.text, f.entities), "entities": map(f.entities, e => placedEntity(f.entities, e))]
++
++func quoted(s) = s.quote == nil || s.quote.code == true ? s : [...s, "quote": [...s.quote, "icon": "theme:Icon_Quote"]]
+diff --git a/packages/StoriesUI/Sources/StoriesUI/Loom/stories.viewer.chrome.loom b/packages/StoriesUI/Sources/StoriesUI/Loom/stories.viewer.chrome.loom
+index af4343bc..393b1690 100644
+--- a/packages/StoriesUI/Sources/StoriesUI/Loom/stories.viewer.chrome.loom
++++ b/packages/StoriesUI/Sources/StoriesUI/Loom/stories.viewer.chrome.loom
+@@ -158,7 +158,7 @@ func captionStyle() = ["bold": ["weight": "bold"], "code": ["mono": true, "color
+     "hashtag": captionLink(), "textUrl": captionLink(), "textMention": captionLink(), "botCommand": captionInk(), "phone": captionInk(), "bankCard": captionInk(),
+     "tonAddress": captionInk(), "custom": captionInk()]
+ 
+-func captionRuns(f, marks) = map(textRuns(f.text, marks) ?? [], s => [...s, "color": "text", "emoji": s.emoji == nil ? nil : f.emoji[s.emoji]])
++func captionRuns(f, marks) = map(textRuns(f.text, marks) ?? [], s => [...quoted(s), "color": startsWith(s.color ?? "", "#") ? s.color : "text", "emoji": s.emoji == nil ? nil : f.emoji[s.emoji]])
+ func captionInset(marks, at) = count(filter(marks, m => m.quote != nil && m.offset <= at && at < m.offset + m.length)) > 0 ? 28 : 0
+ func shownEnd(clusters) = count(clusters) == 0 ? 0 : max(map(clusters, c => c.index + c.length))
+ func captionEnd(f, marks, start, room) = start + shownEnd(filter(text.clusters(textRuns(f.text, marks + [["offset": 0, "length": start, "replacement": ""]]) ?? [], f.size, room - captionInset(marks, start), 1), c => c.index >= 0 && !c.truncation && trim(c.text) != ""))
+diff --git a/packages/StoriesUI/Sources/StoriesUI/Loom/stories.viewer.chrome.test.loom b/packages/StoriesUI/Sources/StoriesUI/Loom/stories.viewer.chrome.test.loom
+index 9465301e..bea5d445 100644
+--- a/packages/StoriesUI/Sources/StoriesUI/Loom/stories.viewer.chrome.test.loom
++++ b/packages/StoriesUI/Sources/StoriesUI/Loom/stories.viewer.chrome.test.loom
+@@ -1123,7 +1123,7 @@ test "a folded caption opens no links, but the header of its code still copies"
+ 
+ test "a folded quote ends before Show more" {
+     handle("setCaption", args: [["on": true, "revealed": false, "animated": false, "text": "Then a quote that is quite long and does not fit into two lines of this caption at all, because it goes on and on", "entities": [["type": "quote", "offset": 0, "length": 113]], "emoji": [:], "size": 14, "spoken": "quote"], 360])
+-    expect(cap.overflows && cap.lines == 2 && endsWith(element("captionText").text, "…"))
++    expect(cap.overflows && cap.lines == 2 && endsWith(element("captionText").text, "…") && cap.text[0].quote.icon == "theme:Icon_Quote")
+     expect(captionEnd(["text": "one two three four five six seven", "emoji": [:], "size": 14], [["offset": 0, "length": 33, "quote": ["id": "q"]]], 0, 160) < captionEnd(["text": "one two three four five six seven", "emoji": [:], "size": 14], [], 0, 160))
+ }
+ 
+@@ -1143,7 +1143,9 @@ test "links, dates and code answer with their place in the shown text" {
+     expect(cap.text[3].link == "5" && cap.text[3].underline)
+     expect(cap.text[5].link == "11" && cap.text[5].underline == nil)
+     handle("setCaption", args: [["on": true, "revealed": true, "animated": false, "text": "say\nlet a", "entities": [["type": "pre", "language": "swift", "offset": 4, "length": 5]], "emoji": ["7": "frames:k:loop"], "size": 14, "spoken": "say\nlet a"], 360])
+-    expect(cap.text[1].quote.link == "pre:4" && cap.text[1].quote.header == "swift" && cap.text[1].color == "text")
++    expect(cap.text[1].quote.link == "pre:4" && cap.text[1].quote.header == "swift" && cap.text[1].quote.icon == "theme:Icon_CopyCode" && cap.text[1].color == "text")
++    handle("setCaption", args: [["on": true, "revealed": true, "animated": false, "text": "👨‍👩‍👧 let a", "entities": [["type": "customEmoji", "fileId": "7", "offset": 0, "length": 8], ["type": "pre", "language": "swift", "offset": 9, "length": 5], ["offset": 9, "length": 3, "color": "#4F9CFFFF"]], "emoji": ["7": "frames:k:loop"], "size": 14, "spoken": "let a"], 360])
++    expect(cap.text[2].text == "let" && cap.text[2].color == "#4F9CFFFF" && cap.text[2].quote.link == "pre:3" && cap.text[3].color == "text")
+     expect(!cap.overflows)
+ }
+ 
+diff --git a/packages/StoriesUI/Sources/StoriesUI/StoryChromeCaption.swift b/packages/StoriesUI/Sources/StoriesUI/StoryChromeCaption.swift
+index 19414abf..05e9d993 100644
+--- a/packages/StoriesUI/Sources/StoriesUI/StoryChromeCaption.swift
++++ b/packages/StoriesUI/Sources/StoriesUI/StoryChromeCaption.swift
+@@ -66,6 +66,16 @@ final class StoryCaptionLinkHover {
+     }
+ }
+ 
++func storyEntities(_ text: String, _ entities: [MessageTextEntity]) -> Value {
++    let colors = entities.flatMap { entity -> [Value] in
++        guard case let .Pre(language) = entity.type else { return [] }
++        return codeSyntaxColors(text, NSRange(entity.range), language, look: darkAppearance).map { range, color in
++            .record(["offset": .int(range.location), "length": .int(range.length), "color": .string(StoryStreamHex.rgba(color))])
++        }
++    }
++    return .list((LoomInputRichText.displayRecords(entities).asList ?? []) + colors)
++}
++
+ struct StoryCaptionRepost {
+     let name: String
+     let channel: Bool
+@@ -145,7 +155,7 @@ extension StoryChromeView {
+         state.emojis = emojis
+         state.fields = [
+             "on": .bool(true), "revealed": .bool(revealed), "animated": .bool(animated), "text": .string(shown.text),
+-            "entities": LoomInputRichText.displayRecords(shown.entities), "emoji": .record(LoomRecord(sources)),
++            "entities": storyEntities(shown.text, shown.entities), "emoji": .record(LoomRecord(sources)),
+             "size": .double(Double(darkAppearance.fontSize)), "spoken": .string(String.spokenLabel(content.spokenText)),
+         ]
+         state.interactions = LinkHooks.globalLinkExecutor()
+diff --git a/packages/StoriesUI/Sources/StoriesUI/StoryStreamMessagesRows.swift b/packages/StoriesUI/Sources/StoriesUI/StoryStreamMessagesRows.swift
+index 14ceabcf..679f08bc 100644
+--- a/packages/StoriesUI/Sources/StoriesUI/StoryStreamMessagesRows.swift
++++ b/packages/StoriesUI/Sources/StoriesUI/StoryStreamMessagesRows.swift
+@@ -83,7 +83,7 @@ final class StoryStreamRowFactory {
+             "id": .string(rowId), "kind": "message", "blur": .bool(isAdmin), "spark": .bool(paidStars != nil),
+             "bg": .string(paidStars.map { StoryStreamHex.rgba(getStarAmountColorMapping(value: $0), alpha: preview ? 1 : 0.6) } ?? ""),
+             "av": avatar(message), "label": .string(peerName(message)), "message": .string(message.text),
+-            "title": .string(title), "text": .string(shown.text), "entities": LoomInputRichText.displayRecords(shown.entities), "emoji": .record(LoomRecord(emoji)),
++            "title": .string(title), "text": .string(shown.text), "entities": storyEntities(shown.text, shown.entities), "emoji": .record(LoomRecord(emoji)),
+             "colors": .record(["link": .string(StoryStreamHex.rgba(colors.accent)), "code": .string(StoryStreamHex.rgba(colors.monospacedCode)), "pre": .string(StoryStreamHex.rgba(colors.monospacedPre))]),
+             "ink": .string(StoryStreamHex.rgba(darkAppearance.colors.text)), "dim": .string(StoryStreamHex.rgba(darkAppearance.colors.grayText)),
+         ]
+diff --git a/packages/StoriesUI/Tests/StoriesUITests/StoryCaptionTests.swift b/packages/StoriesUI/Tests/StoriesUITests/StoryCaptionTests.swift
+index 78313255..22fd099b 100644
+--- a/packages/StoriesUI/Tests/StoriesUITests/StoryCaptionTests.swift
++++ b/packages/StoriesUI/Tests/StoriesUITests/StoryCaptionTests.swift
+@@ -31,4 +31,17 @@ final class StoryCaptionTests: XCTestCase {
+         XCTAssertNil(state.link("11"))
+         XCTAssertNil(state.link("pre:5"))
+     }
++
++    func testCodeReachesThePageWithItsColours() throws {
++        let text = "say let a = 1", records = try XCTUnwrap(storyEntities(text, [.init(range: 4 ..< 13, type: .Pre(language: "swift"))]).asList)
++        XCTAssertEqual(records.first, .record(["type": "pre", "language": .string("swift"), "offset": .int(4), "length": .int(9)]))
++        let colors = records.dropFirst().compactMap { part -> LoomRecord? in if case let .record(fields) = part { fields } else { nil } }
++        XCTAssertFalse(colors.isEmpty)
++        for part in colors {
++            let start = try XCTUnwrap(part["offset"]?.asInt), length = try XCTUnwrap(part["length"]?.asInt)
++            XCTAssertTrue(start >= 4 && length > 0 && start + length <= 13)
++            XCTAssertEqual(part["color"]?.asString?.hasPrefix("#"), true)
++        }
++        XCTAssertEqual(storyEntities("say hi", [.init(range: 0 ..< 3, type: .Bold)]).asList?.count, 1)
++    }
+ }
