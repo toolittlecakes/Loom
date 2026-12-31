@@ -1,0 +1,95 @@
+name: Rows
+on: push
+permissions: {contents: read}
+jobs:
+  rust:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix: {os: [ubuntu-latest, windows-latest, macos-latest], part: [bridge, rest]}
+    defaults: {run: {shell: bash, working-directory: rust}}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update
+      - if: matrix.part == 'bridge'
+        run: |
+          set +e; cargo test --release --locked -p loom-bridge --lib -- far_rows_are a_view_lifts_out only_a_dashed a_reveal_steps rows_ a_new_view_at_the_top a_part_inside a_row_or_a_cell a_group_stays leaving_tests hidden a_search_keeps border:: the_focused_field the_first_rows > ~/t.log 2>&1; s=$?
+          grep -E "^test |^error|panicked|left:|right:|test result" ~/t.log; [ $s = 0 ] || tail -60 ~/t.log; exit $s
+      - if: matrix.part == 'rest'
+        run: |
+          set +e; cargo test --release --locked -p loom-motion --test element_transition --test transition_sides > ~/t.log 2>&1; a=$?; cargo test --release --locked -p loom-runtime --test grid --test hidden_focus --test display_keeps >> ~/t.log 2>&1; b=$?
+          grep -E "^test |^error|panicked|test result" ~/t.log; [ $a$b = 00 ] || { tail -40 ~/t.log; exit 1; }
+  mutants:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: {part: [rows, border]}
+    defaults: {run: {shell: bash, working-directory: rust}}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update
+      - run: |
+          set +e
+          W=runtime/src/layout/window.rs; E=runtime/src/display/effects.rs; missed=0
+          try() { f=$1; cp $f ~/keep; perl -0pi -e "$2" $f; cmp -s $f ~/keep && { echo "NOT CHANGED $2"; missed=1; return; }
+            cargo test --locked -p loom-bridge --lib -- $T > ~/m.log 2>&1; r=$?; cp ~/keep $f
+            if grep -q "test result: FAILED" ~/m.log; then echo "caught $2"; else echo "MISSED ($r) $2"; missed=1; grep -E "^error|test result" ~/m.log | head; fi; }
+          if [ ${{ matrix.part }} = rows ]; then T=far_rows_are
+            try $W 's/scrolled\[64\.\.\]/scrolled[63..]/'
+            try $W 's/may_scroll && holds_scrolled\(tree, element\)\n/false\n/'
+            try $W 's/if element == NIL \|\| !holds\(element\) \{ return false; \}/if element == NIL { return false; }/'
+            try $W 's/scrolled\.sort_by_key/if false { scrolled.sort_by_key/; s/(\.saturating_sub\(end\)\)\);)/$1 }/'
+          else T=only_a_dashed
+            try $E 's/is_stroked: is_uneven \|\| /is_stroked: /'
+            try $E 's/curve\.text\(\) == Some\("drawn"\) \|\| //'
+            try $E 's/Some\("path"\) && largest > 0\.0/Some("path")/'
+            try $E 's/kind != Kind::Circle && //'
+            try $E 's/kind != Kind::Segments && //'
+            try $E 's/!self\.line\(\)\.dash\.is_empty\(\) \|\| //'
+          fi; exit $missed
+  swift:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-24.04, windows-latest]
+        side: [patch]
+        part: [core]
+        include: [{os: ubuntu-24.04, side: base, part: core}, {os: windows-latest, side: base, part: core}, {os: macos-latest, side: base, part: core}, {os: macos-latest, side: patch, part: ui}, {os: macos-latest, side: base, part: ui}]
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - if: matrix.side == 'base'
+        shell: bash
+        run: git checkout $(cat rows-base) -- Sources Tests Devkit rust
+      - if: runner.os == 'macOS'
+        run: sudo xcode-select --switch $(ls -d /Applications/Xcode_26*.app | sort -V | tail -1); swift --version
+      - if: runner.os == 'Linux'
+        run: |
+          sudo mkdir -p /opt/swift; curl -sSf https://download.swift.org/swift-6.4.4-release/ubuntu2404/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-ubuntu24.04.tar.gz | sudo tar xz --strip-components=1 -C /opt/swift; echo /opt/swift/usr/bin >> "$GITHUB_PATH"
+      - uses: compnerd/gha-setup-swift@main
+        if: runner.os == 'Windows'
+        with: {swift-version: swift-6.4.4-release, swift-build: 6.4.4-RELEASE}
+      - shell: bash
+        run: |
+          set +e; flags=(); [ "$RUNNER_OS" != macOS ] || flags=(-Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types)
+          [ "$RUNNER_OS" != Windows ] || flags=(-Xlinker /STACK:8388608)
+          F='SliderLayoutTests|EffectPlansTests|LayoutSessionTests|LazyGridLayoutTests|RealizedRowTests|GlassGroupLifecyclePolicyTests|LazyRowWindowTests'
+          [ ${{ matrix.part }} = core ] || F='LoomUITests.LazyGridTests|LoomUITests.RenderedTextFindTests|LoomUITests.ListScrollTests'
+          rustup update stable --no-self-update; bash Scripts/build-rust.sh > ~/rust.log 2>&1 || tail -30 ~/rust.log; export MSYS2_ARG_CONV_EXCL=/STACK:; swift test --filter "$F" "${flags[@]}" > ~/swift.log 2>&1; s=$?
+          [ ${{ matrix.part }} = core ] || true
+          grep -E "error:|: warning: .*never used|failed|Executed" ~/swift.log | sort -u | tail -60; [ $s = 0 ] || tail -40 ~/swift.log; exit $s
+  desktop:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-ffmpeg
+      - run: |
+          sudo apt-get update -q; sudo apt-get install -yq imagemagick libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb lld > /dev/null
+          rustup update stable --no-self-update
+          sudo mkdir -p /opt/swift; curl -sSf https://download.swift.org/swift-6.4.4-release/ubuntu2404/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-ubuntu24.04.tar.gz | sudo tar xz --strip-components=1 -C /opt/swift; echo /opt/swift/usr/bin >> "$GITHUB_PATH"
+      - run: |
+          set +e; cd Devkit/gpui && CARGO_PROFILE_RELEASE_LTO=false cargo rustc --release --locked --lib --crate-type cdylib --features capture,loom-bridge/language-server -- -C link-arg=-Wl,-soname,libloom_gpui.so 2>&1 | tail -3
+          L=$(dirname $(find $PWD ../../rust -name libloom_gpui.so -path '*release*' | head -1)); cd ../desktop; export LOOM_HOST_LIBRARY=$L LD_LIBRARY_PATH=$L:$LD_LIBRARY_PATH
+          xvfb-run -a swift test --filter LoomDesktopTests.VoiceBlobTests -Xswiftc -use-ld=lld -Xlinker -z -Xlinker nostart-stop-gc > ~/desktop.log 2>&1; s=$?
+          grep -E "error:|failed|Executed" ~/desktop.log | sort -u | tail -40; [ $s = 0 ] || tail -40 ~/desktop.log; exit $s
