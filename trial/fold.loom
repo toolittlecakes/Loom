@@ -1,0 +1,39 @@
+import text
+
+let face = ["size": 14]
+let words = [
+    ["id": "latin", "t": "We got up early in the morning and went up the hill, and from there you could see the whole city. Then we made tea by the lake.", "m": [["offset": 3, "length": 6, "weight": "bold"], ["offset": 40, "length": 60, "link": "a", "underline": true]]],
+    ["id": "arabic", "t": "امروز صبح زود از خواب بیدار شدیم و به کوه رفتیم. هوا بسیار خوب بود و از بالا تمام شهر دیده میشد. بعد کنار دریاچه چای درست کردیم.", "m": []],
+    ["id": "breaks", "t": "One\nTwo\nThree\nFour", "m": []],
+    ["id": "blank", "t": "One\n\nThree\nFour", "m": []],
+    ["id": "emoji", "t": "Family 👨‍👩‍👧‍👦 flags 🇫🇷🇯🇵 skin 👍🏽 and 😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀 and more words follow here", "m": [["offset": 45, "length": 2, "emoji": "7"]]],
+    ["id": "long", "t": "Donaudampfschifffahrtselektrizitaetenhauptbetriebswerkbauunterbeamtengesellschaftundnochvielmehrwoerterohnejedenabstand", "m": []],
+    ["id": "secret", "t": "A short start and then a secret that runs over the end of the second line of this caption for sure, yes.", "m": [["offset": 25, "length": 70, "spoiler": true]]],
+    ["id": "quote", "t": "Some words first\nThen a quote that is quite long and does not fit into one line of this caption at all\nand after it more.", "m": [["offset": 17, "length": 85, "quote": ["id": "q", "color": "accent"]]]],
+    ["id": "short", "t": "Two words", "m": []]
+]
+
+func spansOf(w) = textRuns(w.t, w.m) ?? []
+func inside(w, at) = first(filter(w.m, m => m.quote != nil && m.offset <= at && at < m.offset + m.length))
+func clipped(m, end) = [...m, "length": min(m.offset + m.length, end) - m.offset]
+func shownEnd(cs) = count(cs) == 0 ? 0 : max(map(cs, c => c.index + c.length))
+func cutFrom(w, start, room) = start + shownEnd(filter(text.clusters(textRuns(w.t, w.m + [["offset": 0, "length": start, "replacement": ""]]), face, room, 1), c => c.index >= 0 && !c.truncation && trim(c.text) != ""))
+func cutLines(w, lines, width, more) = count(lines) <= 2 ? -1 : cutFrom(w, lines[1].index, width - more - (inside(w, lines[1].index) == nil ? 0 : 28))
+func ended(w, end) = end < 0 ? spansOf(w) : textRuns(w.t, map(filter(w.m, m => m.offset < end), m => clipped(m, end)) + [["offset": end, "length": 100000, "replacement": "…"]])
+func folded(w, width, more) {
+    let end = cutLines(w, text.lines(spansOf(w), face, width), width, more)
+    return ["end": end, "spans": ended(w, end)]
+}
+func frames(s) = text.frames(s, 14, 240, 2)
+
+VStack(spacing: 12, alignment: .leading) {
+    for w in words key w.id {
+        let f = folded(w, 240, 70)
+        let size = text.measure(f.spans, ["size": 14, "rendered": true], 240)
+        ZStack(alignment: .topLeading) {
+            Text(spans: f.spans).font(size: 14).textAlign(.natural).frame(width: 240, alignment: .leading).id("text." + w.id)
+            if f.end >= 0 { Text("Show more").font(size: 14, weight: .bold).lineLimit(1).frame(width: 78).margin(leading: 172, top: 17) }
+        }.frame(width: 240)
+        Text(w.id + " end " + str(f.end) + " size " + str(size) + " " + join(map(frames(f.spans), l => str(l.width) + (l.rtl ? "r" : "l")), " ")).font(size: 10).id("info." + w.id)
+    }
+}.padding(10).background("white")
