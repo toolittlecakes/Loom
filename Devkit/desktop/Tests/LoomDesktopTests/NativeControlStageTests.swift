@@ -316,6 +316,39 @@ final class NativeControlStageTests: OpenStageTestCase {
         XCTAssertFalse(view.window?.focusTarget === inside.field)
     }
 
+    func testAHostedViewFadesWithItsPageWhereverTheFadeStands() throws {
+        let fade = ".opacity(shown).animation(duration: 0.3, curve: \"linear\")", views = ["own", "outer"].map { _ in LoomHostView(frame: .zero) }
+        let document = try LoomCompiler.compile("""
+        state shown = 1
+        HStack(spacing: 0) { Media("own").frame(width: 40, height: 40)\(fade) HStack { Media("outer").frame(width: 40, height: 40) }\(fade) }
+        """)
+        views.forEach { $0.backgroundColor = .black }
+        let window = LoomViewWindow(size: size)
+        let view = LoomView(document: document, frame: window.root.bounds, media: { element, _ in LoomHostedControl(views[element.style.image == "own" ? 0 : 1], opacity: true) }, trust: .app)
+        view.backgroundToken = "clear"
+        window.root.addSubview(view)
+        stage = try DesktopStage(window, title: "Loom")
+        stage.show()
+        stage.arrange(in: size, scale: 1, time: 0)
+        view.updateNow()
+        func drawn() -> [Double] {
+            stage.shown("opacity").filter { $0["width"]?.asDouble == 40 }.map { $0["opacity"]?.asDouble ?? 0 }
+        }
+        stageFrames(size, 2, step: 0.05)
+        XCTAssertEqual(drawn(), [1, 1])
+        view.set("shown", .double(0))
+        view.updateNow()
+        var levels: [[Double]] = []
+        for _ in 0..<12 {
+            stageFrames(size, step: 0.05)
+            levels.append(drawn())
+        }
+        print("PLACE levels \(levels)")
+        XCTAssertTrue(levels.contains { $0.count == 2 && $0[0] > 0 && $0[0] < 1 }, "\(levels)")
+        XCTAssertTrue(levels.allSatisfy { $0.isEmpty || $0.count == 2 && abs($0[0] - $0[1]) < 0.01 }, "\(levels)")
+        XCTAssertEqual(levels.last, [])
+    }
+
     func testAHostedViewIsNotPicturedOnceItsProtectionIsAsked() throws {
         for content in ["TextField(\"Name\", text: $name)", "Media(\"video\")"] {
             for (own, around) in [("", ""), (".preventsCapture(secret)", ""), ("", ".preventsCapture(secret)")] {

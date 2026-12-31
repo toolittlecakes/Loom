@@ -391,7 +391,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     private struct FollowedOpacity {
         weak var view: LoomHostView?
-        let levels: [Double]
+        let level: Double
     }
     var cubeProgress: [UInt64: CGFloat] = [:]
     var cubeFollowers: [ObjectIdentifier: CubeFollower] = [:]
@@ -1330,18 +1330,11 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     func followOpacity(_ view: LoomHostView, of element: Element, pathOnly: Double? = nil) {
-        let id = ObjectIdentifier(view), known = followedOpacity[id].flatMap { $0.view === view ? $0.levels : nil }
-        let path = hostedPath(of: element), levels = pathOnly.map { [$0] } ?? path.map { Double(min(1, max(0, $0.style.opacity))) }
-        guard levels != known, pathOnly == nil || known != nil || levels.contains(where: { $0 != 1 }) else { return }
-        followedOpacity[id] = FollowedOpacity(view: view, levels: levels)
-        let level = levels.reduce(1, *), previous = known?.reduce(1, *)
-        guard level != previous ?? 1 else { return }
-        guard pathOnly == nil, let known, known.count == levels.count,
-              let changed = zip(path, zip(known, levels)).first(where: { $1.0 != $1.1 })?.0, changed.style.animation > 0, LoomScrollPath(changed)?.fades != true else {
-            view.alphaValue = CGFloat(level)
-            return
-        }
-        view.fade(from: view.shownOpacity, to: level, changed.style.animationCurve ?? LoomCurve(kind: .timing("default"), duration: changed.style.animation, delay: 0), completion: nil)
+        let id = ObjectIdentifier(view), known = followedOpacity[id].flatMap { $0.view === view ? $0.level : nil }
+        let level = pathOnly ?? hostedPath(of: element).reduce(1) { $0 * Double(min(1, max(0, $1.style.opacity))) }
+        guard level != known ?? 1 else { return }
+        followedOpacity[id] = FollowedOpacity(view: view, level: level)
+        view.alphaValue = CGFloat(level)
     }
 
     func resetOpacity(of view: LoomHostView) {
