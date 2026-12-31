@@ -1,0 +1,11 @@
+name: Lists quick
+on: push
+permissions: {contents: read}
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          rustup update stable --no-self-update 2>&1 | tail -1; cd rust; set +e
+          cargo test --locked -p loom-bridge --lib -- an_edit_and_the_whole_list > ~/t.log 2>&1; s=$?; tail -30 ~/t.log | cut -c1-6000; exit $s

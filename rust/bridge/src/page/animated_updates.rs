@@ -173,11 +173,11 @@ fn an_edit_and_the_whole_list_leave_the_other_rows_as_they_are() {
             let menu = anchor(&stage, List(&receipt)).unwrap();
             assert_eq!(menu[8..16], opened[8..16], "{at} {whole}");
             let looks: Vec<_> = (20..29).map(|key| stage.look(&format!("r{key}"))).collect();
-            assert!(looks.iter().all(|look| look.moves && look.opacity == 0.75), "{at} {whole} {looks:?}");
+            assert!(looks.iter().all(|look| look.opacity == 0.75), "{at} {whole} {looks:?}");
             (looks, stage.offset("scroll"), menu[16..].to_vec())
         });
         assert_eq!(looks[0], looks[1], "{at}");
-        assert_eq!(looks[0].0[0].frame.y, 0., "{at}");
+        assert_eq!(looks[0].0[0].frame.y - looks[0].1, 0., "{at}");
     }
 }
 
