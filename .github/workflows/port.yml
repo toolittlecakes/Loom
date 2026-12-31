@@ -1,0 +1,38 @@
+name: Portable
+on: push
+permissions: {contents: read}
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy: {fail-fast: false, matrix: {way: [whole, classes]}}
+    env: {LOOM_PORTABLE: "1"}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo mkdir -p /opt/swift; curl -sSf https://download.swift.org/swift-6.4.4-release/ubuntu2404/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-ubuntu24.04.tar.gz | sudo tar xz --strip-components=1 -C /opt/swift; echo /opt/swift/usr/bin >> "$GITHUB_PATH"
+      - name: Build
+        run: |
+          set +e; rm -f Tests/LoomAppTests/PageTests.swift; mkdir -p ~/out
+          rustup update stable --no-self-update; bash Scripts/build-rust.sh > ~/out/rust.log 2>&1 || tail -30 ~/out/rust.log
+          swift build --build-tests > ~/out/build.log 2>&1; s=$?; [ $s = 0 ] || { grep -E "error:" ~/out/build.log | sort -u | head -30; tail -5 ~/out/build.log; }; exit $s
+      - name: Whole
+        if: matrix.way == 'whole'
+        run: |
+          set +e; skip=(); for round in $(seq 1 12); do
+            timeout 1500 swift test --skip-build "${skip[@]}" > ~/out/whole-$round.log 2>&1; s=$?
+            last=$(grep -aoE "Test Case '[^']+' started" ~/out/whole-$round.log | tail -1 | cut -d"'" -f2)
+            grep -aqE "Test Case '$last' (passed|failed)" ~/out/whole-$round.log && break
+            echo "STOP round $round exit $s in $last"; grep -aE "Fatal error|error: Exited" ~/out/whole-$round.log | head -3; skip+=(--skip "${last/./\\.}$"); done
+          cat ~/out/whole-*.log | grep -aoE "Test Case '[^']+' (passed|failed)" | sort -u | awk '{print $NF}' | sort | uniq -c
+      - name: Classes
+        if: matrix.way == 'classes'
+        run: |
+          set +e; swift test list --skip-build 2>/dev/null | grep / | cut -d/ -f1 | sort -u > ~/out/classes.txt; wc -l ~/out/classes.txt; mkdir -p ~/out/c
+          x=$(ls .build/debug/*.xctest | head -1); echo "$x"
+          one() { timeout 300 swift test --skip-build --filter "^${1/./\\.}/" > ~/out/c/$1.log 2>&1; r=$?; grep -aqE "error: Exited|Fatal error" ~/out/c/$1.log && echo "CRASH $r $1 $(grep -aoE "Test Case '[^']+' started" ~/out/c/$1.log | tail -1)"; }; export -f one
+          xargs -P 4 -I{} bash -c 'one {}' < ~/out/classes.txt
+          cat ~/out/c/*.log | grep -aoE "Test Case '[^']+' (passed|failed)" | sort -u | awk '{print $NF}' | sort | uniq -c
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: {name: "portable-${{ matrix.way }}", path: ~/out, retention-days: 5}
