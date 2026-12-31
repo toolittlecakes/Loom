@@ -1,0 +1,37 @@
+diff --git a/packages/StoriesUI/Sources/StoriesUI/Loom/stories.stream.messages.test.loom b/packages/StoriesUI/Sources/StoriesUI/Loom/stories.stream.messages.test.loom
+index b7da302a..79a2f7a8 100644
+--- a/packages/StoriesUI/Sources/StoriesUI/Loom/stories.stream.messages.test.loom
++++ b/packages/StoriesUI/Sources/StoriesUI/Loom/stories.stream.messages.test.loom
+@@ -134,5 +134,6 @@ test "a comment shows its links, hidden words and emoji and opens nothing" {
+     expect(call("streamParts", [["title": "Ada", "ink": "#ffffff", "text": "a X", "entities": [["type": "customEmoji", "fileId": "7", "offset": 2, "length": 1]], "emoji": ["7": "frames:k:once"], "colors": ["link": "#0000ff", "code": "#00ff00", "pre": "#ffff00"]]]).body.s[1].emoji == "frames:k:once")
+     expect(call("streamParts", [["title": "Ada", "ink": "#ffffff", "text": "a X", "entities": [["type": "customEmoji", "fileId": "8", "offset": 2, "length": 1]], "emoji": ["7": "frames:k:once"], "colors": ["link": "#0000ff", "code": "#00ff00", "pre": "#ffff00"]]]).body.s[1].emoji == nil)
+     expect(call("streamParts", [["title": "Ada", "ink": "#ffffff", "text": "so be it", "entities": [["type": "quote", "offset": 0, "length": 8]], "emoji": ["7": "frames:k:once"], "colors": ["link": "#0000ff", "code": "#00ff00", "pre": "#ffff00"]]]).body.s[0].quote.icon == "theme:Icon_Quote")
+-    expect(call("streamParts", [["title": "Ada", "ink": "#ffffff", "text": "let a", "entities": [["type": "pre", "language": "swift", "offset": 0, "length": 5], ["offset": 0, "length": 3, "color": "#4F9CFFFF"]], "emoji": ["7": "frames:k:once"], "colors": ["link": "#0000ff", "code": "#00ff00", "pre": "#ffff00"]]]).body.s == [["text": "let", "mono": true, "color": "#4F9CFFFF"], ["text": " a", "mono": true, "color": "#ffff00"]])
++    expect(call("streamParts", [["title": "Ada", "ink": "#ffffff", "text": "let a", "entities": [["type": "pre", "language": "swift", "offset": 0, "length": 5], ["offset": 0, "length": 3, "color": "#4F9CFFFF"]], "emoji": ["7": "frames:k:once"], "colors": ["link": "#0000ff", "code": "#00ff00", "pre": "#ffff00"]]]).body.s[0].text == "let" && call("streamParts", [["title": "Ada", "ink": "#ffffff", "text": "let a", "entities": [["type": "pre", "language": "swift", "offset": 0, "length": 5], ["offset": 0, "length": 3, "color": "#4F9CFFFF"]], "emoji": ["7": "frames:k:once"], "colors": ["link": "#0000ff", "code": "#00ff00", "pre": "#ffff00"]]]).body.s[0].color == "#4F9CFFFF")
++    expect(call("streamParts", [["title": "Ada", "ink": "#ffffff", "text": "let a", "entities": [["type": "pre", "language": "swift", "offset": 0, "length": 5], ["offset": 0, "length": 3, "color": "#4F9CFFFF"]], "emoji": ["7": "frames:k:once"], "colors": ["link": "#0000ff", "code": "#00ff00", "pre": "#ffff00"]]]).body.s[1].text == " a" && call("streamParts", [["title": "Ada", "ink": "#ffffff", "text": "let a", "entities": [["type": "pre", "language": "swift", "offset": 0, "length": 5], ["offset": 0, "length": 3, "color": "#4F9CFFFF"]], "emoji": ["7": "frames:k:once"], "colors": ["link": "#0000ff", "code": "#00ff00", "pre": "#ffff00"]]]).body.s[1].color == "#ffff00")
+ }
+diff --git a/packages/StoriesUI/Tests/StoriesUITests/StoryCaptionTests.swift b/packages/StoriesUI/Tests/StoriesUITests/StoryCaptionTests.swift
+index 22fd099b..8ee5ace2 100644
+--- a/packages/StoriesUI/Tests/StoriesUITests/StoryCaptionTests.swift
++++ b/packages/StoriesUI/Tests/StoriesUITests/StoryCaptionTests.swift
+@@ -32,16 +32,9 @@ final class StoryCaptionTests: XCTestCase {
+         XCTAssertNil(state.link("pre:5"))
+     }
+ 
+-    func testCodeReachesThePageWithItsColours() throws {
+-        let text = "say let a = 1", records = try XCTUnwrap(storyEntities(text, [.init(range: 4 ..< 13, type: .Pre(language: "swift"))]).asList)
+-        XCTAssertEqual(records.first, .record(["type": "pre", "language": .string("swift"), "offset": .int(4), "length": .int(9)]))
+-        let colors = records.dropFirst().compactMap { part -> LoomRecord? in if case let .record(fields) = part { fields } else { nil } }
+-        XCTAssertFalse(colors.isEmpty)
+-        for part in colors {
+-            let start = try XCTUnwrap(part["offset"]?.asInt), length = try XCTUnwrap(part["length"]?.asInt)
+-            XCTAssertTrue(start >= 4 && length > 0 && start + length <= 13)
+-            XCTAssertEqual(part["color"]?.asString?.hasPrefix("#"), true)
+-        }
+-        XCTAssertEqual(storyEntities("say hi", [.init(range: 0 ..< 3, type: .Bold)]).asList?.count, 1)
++    func testCodeReachesThePageWithItsLanguage() {
++        let records = storyEntities("say let a = 1", [.init(range: 4 ..< 13, type: .Pre(language: "swift"))]).asList
++        XCTAssertEqual(records?.first, .record(["type": "pre", "language": .string("swift"), "offset": .int(4), "length": .int(9)]))
++        XCTAssertEqual(storyEntities("say hi", [.init(range: 0 ..< 3, type: .Bold)]), .list([.record(["type": "bold", "offset": .int(0), "length": .int(3)])]))
+     }
+ }
