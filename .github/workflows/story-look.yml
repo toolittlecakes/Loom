@@ -1,0 +1,56 @@
+name: Telegram stories look
+on:
+  push:
+    branches: [ci/telegram-story-look]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {build: before, run: 53019538428}
+          - {build: after, run: 53033293753}
+    env: {DEBIAN_FRONTEND: noninteractive}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Packages
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo apt-get update -q
+          sudo apt-get install -yq ca-certificates curl git python3 clang-18 lld-18 llvm-18 cmake ninja-build meson nasm gperf make patch perl pkg-config gcc \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev \
+            libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev \
+            libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwebkit2gtk-4.1-dev zstd libxkbcommon-x11-0 libxtst6 mesa-vulkan-drivers xvfb xdotool imagemagick dbus-x11 openbox fonts-dejavu-core fonts-noto-core > /dev/null
+          rustup update stable --no-self-update
+          sudo mkdir -p /opt/swift
+          curl -sSf https://download.swift.org/swift-6.4.4-release/ubuntu2404/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-ubuntu24.04.tar.gz | sudo tar xz --strip-components=1 -C /opt/swift
+          echo /opt/swift/usr/bin >> "$GITHUB_PATH"
+      - name: The build
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          cd ~ && gh run download ${{ matrix.run }} -R $GITHUB_REPOSITORY -n work-app-${{ matrix.build }} -D pack
+          zstd -dc pack/work-app.tar.zst | tar x && rm -r pack; df -h /
+      - name: App
+        working-directory: /home/runner/work-app/telegram-macos
+        run: |
+          set -o pipefail
+          git apply $GITHUB_WORKSPACE/story-seed.patch; git log -1 --format='APP %H'; git status --porcelain --ignore-submodules=all | head -30
+          time python3 -B packages/TelegramHost/build.py --engine ../telegram-engine 2>&1 | tee ~/build.log | grep -E "error:|Finished|^Build" | head -60
+      - if: failure()
+        run: tail -60 ~/build.log
+      - name: Look
+        run: |
+          mkdir -p ~/shots
+          xvfb-run -a -s "-screen 0 1400x900x24" dbus-run-session python3 $GITHUB_WORKSPACE/look.py scoutstory
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "look-${{ matrix.build }}-scoutstory", path: ~/shots, retention-days: 5}
+      - name: Pack the build
+        run: cd ~ && tar --exclude='.build/helpers-build' -c work-app | zstd -T0 -3 -q -o ~/work-app.tar.zst; ls -lh ~/work-app.tar.zst
+      - uses: actions/upload-artifact@v4
+        with: {name: "work-app-${{ matrix.build }}", path: ~/work-app.tar.zst, compression-level: 0, retention-days: 3}
