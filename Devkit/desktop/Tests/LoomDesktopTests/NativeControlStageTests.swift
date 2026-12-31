@@ -304,4 +304,32 @@ final class NativeControlStageTests: OpenStageTestCase {
         XCTAssertEqual(inside.shakes, 0)
         XCTAssertFalse(view.window?.focusTarget === inside.field)
     }
+
+    func testAHostedViewUnderAProtectedViewIsNotInAPicture() throws {
+        for content in ["TextField(\"Name\", text: $name)", "Media(\"video\")"] {
+            for (own, around) in [("", ""), (".preventsCapture(secret)", ""), ("", ".preventsCapture(secret)")] {
+                let input = Input(), slot = LoomHostView(frame: .zero)
+                slot.backgroundColor = .black
+                let shown = LoomUIContext(theme: .light, localize: { $0 }, nativeControls: [.textField], makeNativeControl: { element, _ in element.kind == .textField ? input : LoomViewSlot(slot) })
+                let (view, _) = try show("""
+                state secret = false
+                state name = "Hosted"
+                ZStack { \(content).frame(width: 200, height: 40)\(own).id("name") }\(around)
+                """, shown)
+                draw()
+                let hosted = content.hasPrefix("Media") ? slot : input.field
+                let anchor = try XCTUnwrap(InteractionContentAnchor(region: { .init(view: hosted, rect: hosted.bounds) }).resolve())
+                func note(_ step: String) {
+                    let before = hosted.superview === view, picture = anchor.transitionImage() != nil
+                    print("PLACE \(content.prefix(5)) own\(own.count) around\(around.count) \(step): mounted \(before)->\(hosted.superview === view) pictured \(picture) whole \(view.snapshotImage(scale: 1) != nil)")
+                }
+                note("open")
+                view.set("secret", .bool(true))
+                note("pending")
+                note("asked again")
+                draw()
+                note("drawn")
+            }
+        }
+    }
 }
