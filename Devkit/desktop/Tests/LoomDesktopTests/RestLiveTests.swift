@@ -12,6 +12,7 @@ final class RestLiveTests: OpenStageTestCase {
         var nativeHost: LoomHost { field }
         var playsInBackgroundWindow = false
         var changes: [Bool] = []
+        var followsAncestorOpacity = false
         func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
         func setPlayable(_ playable: Bool) { changes.append(playable) }
     }
@@ -50,55 +51,40 @@ final class RestLiveTests: OpenStageTestCase {
         return host
     }
 
-    func testNested() throws {
-        let view = try show("ZStack(alignment: .topLeading) { ZStack(alignment: .topLeading) { ZStack(alignment: .topLeading) { Media(\"in\").frame(width: 50, height: 30) }.id(\"content\").margin(leading: 20, top: 30) }.frame(width: 200, height: 120).id(\"container\") }.fillWidth().fillHeight()")
-        let container = try XCTUnwrap(view.element(id: "container")), content = try XCTUnwrap(view.element(id: "content"))
-        let host = overlay(CGRect(x: 0, y: 200, width: 200, height: 120)), inner = overlay(CGRect(x: 0, y: 330, width: 100, height: 60))
-        view.setPresentationHosts([(container, host), (content, inner)])
-        for step in ["set", "drawn"] {
-            let field = try XCTUnwrap(made["in"]).field
-            print("PLACE nested \(step): in host \(field.superview === host) in inner \(field.superview === inner) unprojected \(String(describing: view.unprojectedFrame(of: content))) inner presents \(inner.presented != nil)")
+    func testPlayer() throws {
+        for top in [0, 60, 500] {
+            made = [:]
+            let view = try show("ZStack(alignment: .topLeading) { ZStack { Media(\"clip\").frame(width: 40, height: 40) }.frame(width: 40, height: 40).margin(top: \(top)).id(\"row\") }.frame(width: 100, height: 100, alignment: .topLeading)")
+            let player = try XCTUnwrap(made["clip"]), host = overlay(CGRect(x: 0, y: 200, width: 40, height: 40))
+            print("PLACE player \(top) page \(player.changes)")
+            view.setPresentationHosts([(try XCTUnwrap(view.element(id: "row")), host)])
             draw()
+            print("PLACE player \(top) presented \(player.changes) in host \(player.field.superview === host) host presents \(host.presented != nil) key \(shown.isKeyWindow)")
+            shown.isKeyWindow = false
+            draw()
+            print("PLACE player \(top) other window \(player.changes)")
+            shown.isKeyWindow = true
+            draw()
+            host.isHidden = true
+            view.updateNow()
+            draw()
+            print("PLACE player \(top) hidden host \(player.changes)")
         }
     }
 
-    func testScrolledRow() throws {
-        let view = try show("ScrollView { VStack(alignment: .leading, spacing: 0) { for i in range(0, 10) key i { ZStack(alignment: .topLeading) { Media(\"m\" + str(i)).frame(width: 20, height: 10).margin(leading: 5, top: 3) }.frame(width: 100, height: 40, alignment: .topLeading).id(\"row\" + str(i)) } } }.frame(width: 100, height: 200).id(\"list\")")
-        let row = try XCTUnwrap(view.element(id: "row1")), list = try XCTUnwrap(view.element(id: "list")), host = overlay(CGRect(x: 200, y: 200, width: 100, height: 40))
-        view.setPresentationHosts([(row, host)])
-        view.scroll(list, by: 60)
-        draw()
-        let field = try XCTUnwrap(made["m1"]).field
-        print("PLACE row: in host \(field.superview === host) frame \(field.frame) unprojected \(String(describing: view.unprojectedFrame(of: row))) other \(String(describing: made["m3"]?.field.frame)) offset \(list.scrollOffset.y)")
-        view.setPresentationHosts([])
-        draw()
-        print("PLACE row back: in view \(field.superview === view) frame \(field.frame)")
-    }
-
-    func testPlayer() throws {
-        let view = try show("ZStack(alignment: .topLeading) { ZStack { Media(\"clip\").frame(width: 40, height: 40) }.frame(width: 40, height: 40).margin(top: 500).id(\"row\") }.frame(width: 100, height: 100, alignment: .topLeading)")
-        let player = try XCTUnwrap(made["clip"]), host = overlay(CGRect(x: 0, y: 200, width: 40, height: 40))
-        print("PLACE player off page \(player.changes)")
-        view.setPresentationHosts([(try XCTUnwrap(view.element(id: "row")), host)])
-        draw()
-        print("PLACE player presented \(player.changes) in host \(player.field.superview === host)")
-        shown.isKeyWindow = false
-        draw()
-        print("PLACE player other window \(player.changes)")
-        shown.isKeyWindow = true
-        host.isHidden = true
+    func testFade() throws {
+        let view = try show("state shown = 1\nVStack(spacing: 0) { VStack(spacing: 0) { Media(\"view\").frame(width: 10, height: 10) Media(\"own\").frame(width: 10, height: 10) }.opacity(shown).animation(duration: 0.2, curve: \"easeOut\") }.opacity(shown == 1 ? 1 : 0.5)")
+        let followed = try XCTUnwrap(made["view"]), own = try XCTUnwrap(made["own"])
+        followed.followsAncestorOpacity = true
         view.updateNow()
         draw()
-        print("PLACE player hidden host \(player.changes)")
-    }
-
-    func testFade() throws {
-        let view = try show("state shown = 1\nVStack(spacing: 0) { VStack(spacing: 0) { Media(\"view\").frame(width: 10, height: 10) }.opacity(shown).animation(duration: 0.2, curve: \"easeOut\") }.opacity(shown == 1 ? 1 : 0.5)")
-        let field = try XCTUnwrap(made["view"]).field
-        print("PLACE fade open \(field.alphaValue) \(field.isFading)")
+        let fields = [followed.field, own.field]
         view.set("shown", .double(0))
         view.updateNow()
-        print("PLACE fade set \(field.alphaValue) shown \(field.shownOpacity) \(field.isFading)")
-        for _ in 0..<4 { usleep(60_000); frame(400, 400, 1, LoomHostClock.now); print("PLACE fade step \(field.alphaValue) shown \(field.shownOpacity) mounted \(field.superview === view)") }
+        print("PLACE fade set \(fields.map(\.alphaValue)) shown \(fields.map(\.shownOpacity)) \(fields.map(\.isFading))")
+        for _ in 0..<5 { usleep(60_000); frame(400, 400, 1, LoomHostClock.now); print("PLACE fade step \(fields.map(\.alphaValue)) shown \(fields.map(\.shownOpacity)) \(fields.map(\.isFading))") }
+        view.set("shown", .double(0.5))
+        view.updateNow()
+        print("PLACE fade half \(fields.map(\.alphaValue))")
     }
 }
