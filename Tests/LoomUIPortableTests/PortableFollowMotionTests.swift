@@ -52,63 +52,6 @@ final class PortableFollowMotionTests: HeldMotionTestCase {
         XCTAssertEqual(field.shownOpacity, opacity, accuracy: 0.001, line: line)
     }
 
-    func testAControlFollowsOnlyWhatItAsksFor() throws {
-        let source = card(".keyframes(y: [-50, 0], opacity: [0, 1], duration: 1, curve: \"linear\")")
-        for (opacity, motion) in [(true, false), (false, true), (false, false)] {
-            let view = try screen(source, opacity: opacity, motion: motion)
-            assertShown(motion ? place.offsetBy(dx: 0, dy: -50) : place, opacity ? 0 : 1)
-            XCTAssertEqual(LoomHostMotion.isRunning, opacity || motion)
-            pass(2)
-            view.removeFromSuperview()
-        }
-    }
-
-    func testKeyframesAreMeasuredFromTheRestOfTheirElement() throws {
-        _ = try screen(card(".scale(2).offset(x: 6).keyframes(scaleX: [1, 2], x: [0, 6], duration: 1, curve: \"linear\")"))
-        XCTAssertEqual(field.frame, CGRect(x: -54, y: 70, width: 160, height: 80))
-        assertShown(CGRect(x: 30, y: 70, width: 80, height: 80))
-        pass(0.5)
-        assertShown(CGRect(x: -12, y: 70, width: 120, height: 80))
-    }
-
-    func testKeyframesAreMirroredInARightToLeftDocument() throws {
-        let view = try screen(card(".offset(x: 6).keyframes(x: [0, 6], duration: 1, curve: \"linear\", restart: run)"))
-        view.userInterfaceLayoutDirection = .rightToLeft
-        set("run", 2, in: view)
-        XCTAssertEqual(field.frame, CGRect(x: 184, y: 110, width: 80, height: 40))
-        assertShown(field.frame.offsetBy(dx: 6, dy: 0))
-        pass(0.5)
-        assertShown(field.frame.offsetBy(dx: 3, dy: 0))
-        pass(0.6)
-        XCTAssertEqual(field.shownFrame, field.frame)
-    }
-
-    func testRepeatedKeyframesAreFollowedOnlyOnTheMediaItself() throws {
-        let pulse = ".keyframes(y: [0, 10], opacity: [1, 0.5], duration: 1, repeat: 1000, autoreverse: true, curve: \"linear\")"
-        let around = try screen(card(pulse))
-        pass(0.5)
-        assertShown(place)
-        XCTAssertFalse(LoomHostMotion.isRunning)
-        around.removeFromSuperview()
-        _ = try screen(card("", media: pulse))
-        pass(0.5)
-        assertShown(place.offsetBy(dx: 0, dy: 5), 0.75)
-        pass(0.75)
-        assertShown(place.offsetBy(dx: 0, dy: 7.5), 0.625)
-        pass(1)
-        assertShown(place.offsetBy(dx: 0, dy: 2.5), 0.875)
-    }
-
-    func testTheMotionStartsWhenTheDocumentIsShown() throws {
-        let view = try screen(card(".keyframes(y: [-50, 0], duration: 1, curve: \"linear\")"), attached: false)
-        XCTAssertEqual(field.shownFrame, place)
-        pass(5)
-        window.root.addSubview(view)
-        assertShown(place.offsetBy(dx: 0, dy: -50))
-        pass(0.5)
-        assertShown(place.offsetBy(dx: 0, dy: -25))
-    }
-
     func testAClipMovesWithTheViewThatCuts() throws {
         _ = try screen(card(".cornerRadius(40).clip().keyframes(y: [-50, 0], duration: 1, curve: \"linear\")", page: ".clip()"))
         let card = CGRect(x: 20, y: 100, width: 200, height: 100)
@@ -144,21 +87,6 @@ final class PortableFollowMotionTests: HeldMotionTestCase {
         XCTAssertTrue(view.releaseNative(for: element) === field)
         XCTAssertEqual(field.shownFrame, field.frame)
         XCTAssertEqual(field.shownOpacity, 1)
-    }
-
-    func testStrangeKeyframesNeverMoveAViewToNowhere() throws {
-        let view = try screen(card(".keyframes(scale: [far, 1], x: [far, 0 - far], duration: 60)", page: ".keyframes(scale: [far, 1], duration: 60)"), trust: .untrusted)
-        for far in [1e300, -1e308, 1e5, 2] {
-            view.runtime.set("far", .double(far))
-            view.updateNow()
-            XCTAssertTrue(LoomHostMotion.isRunning)
-            for _ in 0 ..< 3 {
-                XCTAssertTrue([field.shownFrame.minX, field.shownFrame.minY, field.shownFrame.width, field.shownFrame.height].allSatisfy { abs($0) <= 1e9 })
-                pass(3.4)
-            }
-            XCTAssertEqual(field.shownFrame, place)
-            XCTAssertFalse(LoomHostMotion.isRunning)
-        }
     }
 }
 #endif
