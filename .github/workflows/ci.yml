@@ -1,0 +1,19 @@
+name: Mark
+on: push
+permissions: {contents: read}
+jobs:
+  mark:
+    runs-on: ${{ matrix.os }}
+    strategy: {fail-fast: false, matrix: {os: [ubuntu-24.04, macos-latest, windows-latest]}}
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'macOS'
+        run: sudo xcode-select --switch $(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+      - if: runner.os == 'Linux'
+        run: |
+          sudo mkdir -p /opt/swift; curl -sSf https://download.swift.org/swift-6.4.4-release/ubuntu2404/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-ubuntu24.04.tar.gz | sudo tar xz --strip-components=1 -C /opt/swift; echo /opt/swift/usr/bin >> "$GITHUB_PATH"
+      - uses: compnerd/gha-setup-swift@main
+        if: runner.os == 'Windows'
+        with: {swift-version: swift-6.4.4-release, swift-build: 6.4.4-RELEASE}
+      - shell: bash
+        run: swiftc -O main.swift -o mark.exe && ./mark.exe
