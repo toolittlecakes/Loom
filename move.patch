@@ -1,0 +1,1502 @@
+diff --git a/packages/InputTextView/Sources/CaptionText/LoomCaptionBody.swift b/packages/InputTextView/Sources/CaptionText/LoomCaptionBody.swift
+deleted file mode 100644
+index f9919ab1..00000000
+--- a/packages/InputTextView/Sources/CaptionText/LoomCaptionBody.swift
++++ /dev/null
+@@ -1,120 +0,0 @@
+-import Foundation
+-import LoomCore
+-import LoomUI
+-
+-public struct LoomCaptionBody {
+-    public struct Style {
+-        let font: LoomFont
+-        let color: LoomColor
+-        let spoilerColor: LoomColor
+-
+-        public init(font: LoomFont, color: LoomColor, spoilerColor: LoomColor) {
+-            self.font = font
+-            self.color = color
+-            self.spoilerColor = spoilerColor
+-        }
+-    }
+-
+-    public struct Emoji {
+-        let range: NSRange
+-        let identify: (_ index: Int, _ color: LoomColor?) -> String?
+-
+-        public init(range: NSRange, identify: @escaping (_ index: Int, _ color: LoomColor?) -> String?) {
+-            self.range = range
+-            self.identify = identify
+-        }
+-    }
+-
+-    public static let rasterOutset = CGSize(width: 2, height: 3)
+-
+-    public let layout: LoomHostTextLayout
+-
+-    public init?(content: LoomCaptionContent, width: CGFloat, cutout: CGSize?, style: Style, ruler: LoomCaptionRuler, emojis inline: [Emoji] = [],
+-                 chrome: (_ blocks: [(frame: CGRect, data: TextViewBlockQuoteData)], _ size: CGSize) -> ((LoomDrawingContext) -> Void)?) {
+-        let blockInputs = zip(content.quotes, content.blockData).map { range, data in
+-            let headerSize = data.header.map { header in
+-                CGSize(width: header.label.layout(width: .greatestFiniteMagnitude, lineLimit: 1)?.size.width ?? header.size.width, height: 20)
+-            } ?? .zero
+-            return TextSystem.AttributedParagraphBlock(range: range, padding: data.space, trailingInset: 20, headerSize: headerSize)
+-        }
+-        let shape = TextSystem.shapeAttributedParagraph(content.shaped, width: width, blocks: blockInputs, defaultFont: style.font, topLeadingCutout: cutout)
+-        let blocks = shape.blocks.map { (frame: $0.frame, data: content.blockData[$0.index]) }
+-        let placements = shape.lines.map { line in
+-            let penOffset = ruler.pen(line.line, line.flush, shape.size.width)
+-            let rtlInset: CGFloat = line.flush == 1 && blocks.contains(where: { $0.frame.contains(line.frame.origin) }) ? 28 : 0
+-            let origin = CGPoint(x: line.frame.minX + penOffset - rtlInset, y: line.frame.minY)
+-            return (origin: origin, attachmentOffset: rtlInset)
+-        }
+-        let origins = placements.map(\.origin)
+-        let lineFills = content.runs.contains { $0.strikethrough || $0.underline } ? Self.ruleFills(content, shape: shape, origins: origins, style: style, ruler: ruler) : []
+-        let spoilerRects = shape.covers(content.spoilers)
+-        let spoilerColor = spoilerRects.isEmpty ? nil : style.spoilerColor
+-        let rasterBounds = CGRect(origin: .zero, size: shape.size).insetBy(dx: -Self.rasterOutset.width, dy: -Self.rasterOutset.height)
+-        let spoilerMask = spoilerRects.isEmpty ? nil : CGRect(origin: .zero, size: rasterBounds.size)
+-        let decoration = Self.decoration(for: blocks, chrome: chrome(blocks, shape.size), clip: spoilerMask == nil ? nil : rasterBounds)
+-        guard let layout = LoomHostTextLayout(lines: shape.lines.map(\.line), origins: origins, size: shape.size,
+-                                              lineHeight: shape.lineHeight, string: content.shaped.string, paletteIdentity: 0, supported: true,
+-                                              spoilers: spoilerRects, spoilerColor: spoilerColor,
+-                                              decoration: decoration, lineFills: lineFills, spoilerMaskBounds: spoilerMask) else {
+-            let source = content.text as NSString
+-            let plain = LoomCoreTextBackend.Label(spans: content.runs.map { run in
+-                LoomCoreTextBackend.Label.Span(source.substring(with: run.range), font: run.font ?? style.font, color: run.ink ?? style.color)
+-            })
+-            guard let fallback = plain.layout(width: max(1, width), alignment: .natural) else { return nil }
+-            self.layout = fallback
+-            return
+-        }
+-        var emojis: [(range: NSRange, id: String, rect: CGRect)] = []
+-        var index = 0
+-        for emoji in inline {
+-            guard let rect = layout.embeddedRect(for: emoji.range), rect.width > 10,
+-                  let line = shape.lines.firstIndex(where: { NSIntersectionRange($0.range, emoji.range) == emoji.range }) else { continue }
+-            if let id = emoji.identify(index, content.runs.last?.ink) {
+-                emojis.append((emoji.range, id, rect.offsetBy(dx: placements[line].attachmentOffset, dy: 0)))
+-            }
+-            index += 1
+-        }
+-        self.layout = layout.withEmojis(emojis)
+-    }
+-
+-    private static func decoration(for blocks: [(frame: CGRect, data: TextViewBlockQuoteData)], chrome: ((LoomDrawingContext) -> Void)?, clip: CGRect?) -> LoomHostTextDecoration? {
+-        guard !blocks.isEmpty || clip != nil else { return nil }
+-        let bounds = blocks.reduce(CGRect.null) { $0.union($1.frame) }
+-        return LoomHostTextDecoration(bounds: bounds.isNull ? .zero : bounds, drawsLiveWithConcealedSpoilers: !blocks.isEmpty) { context, pass, draw in
+-            context.saveGState()
+-            if pass == .full { chrome?(context) }
+-            if let clip {
+-                context.clip(to: clip)
+-            }
+-            draw()
+-            context.restoreGState()
+-        }
+-    }
+-
+-    private static func ruleFills(_ content: LoomCaptionContent, shape: TextSystem.AttributedParagraphShape, origins: [CGPoint],
+-                                  style: Style, ruler: LoomCaptionRuler) -> [[(rect: CGRect, color: LoomColor)]] {
+-        let paragraphFont = content.runs.first?.font ?? style.font
+-        return zip(shape.lines, origins).map { line, origin -> [(rect: CGRect, color: LoomColor)] in
+-            var strikes: [(rect: CGRect, color: LoomColor)] = []
+-            var underlines: [(rect: CGRect, color: LoomColor)] = []
+-            for run in content.runs where (run.strikethrough || run.underline) && !run.customEmoji {
+-                let range = NSIntersectionRange(run.range, line.range)
+-                guard range.length > 0 else { continue }
+-                let start = floor(ruler.offset(line.line, range.location))
+-                let end = ceil(ruler.offset(line.line, NSMaxRange(range)))
+-                let x = origin.x + min(start, end)
+-                let width = abs(end - start)
+-                let color = run.ink ?? style.color
+-                if run.strikethrough {
+-                    let font = run.font ?? paragraphFont
+-                    let y = origin.y - font.capHeight / 2
+-                    strikes.append((CGRect(x: x, y: y, width: width, height: 1), color))
+-                }
+-                if run.underline {
+-                    underlines.append((CGRect(x: x, y: origin.y + 1, width: width, height: 1), color))
+-                }
+-            }
+-            return strikes + underlines
+-        }
+-    }
+-}
+diff --git a/packages/InputTextView/Sources/CaptionText/LoomCaptionPanel.swift b/packages/InputTextView/Sources/CaptionText/LoomCaptionPanel.swift
+index 9e0501d6..d390c07a 100644
+--- a/packages/InputTextView/Sources/CaptionText/LoomCaptionPanel.swift
++++ b/packages/InputTextView/Sources/CaptionText/LoomCaptionPanel.swift
+@@ -2,6 +2,11 @@ import Foundation
+ import LoomCore
+ import LoomUI
+ 
++public enum LoomCaptionTarget {
++    case date(TextViewFormattedDateData)
++    case link(LoomCaptionContent.Link)
++}
++
+ public struct LoomCaptionPanelKeys {
+     public static let sectionLimit = 512
+ 
+diff --git a/packages/InputTextView/Sources/CaptionText/LoomStoryCaption.swift b/packages/InputTextView/Sources/CaptionText/LoomStoryCaption.swift
+deleted file mode 100644
+index ad68b96b..00000000
+--- a/packages/InputTextView/Sources/CaptionText/LoomStoryCaption.swift
++++ /dev/null
+@@ -1,167 +0,0 @@
+-import Foundation
+-import LoomCore
+-import LoomUI
+-
+-public enum LoomCaptionTarget {
+-    case date(TextViewFormattedDateData)
+-    case link(LoomCaptionContent.Link)
+-}
+-
+-public struct LoomStoryCaptionFold {
+-    public static let sideInsets: CGFloat = 20
+-    public static let foldedLines = 2
+-
+-    public let shape: TextSystem.AttributedParagraphShape
+-    public let overflows: Bool
+-    public let more: (content: LoomCaptionContent, shape: TextSystem.AttributedParagraphShape)?
+-
+-    public init(_ content: LoomCaptionContent, width: CGFloat, revealed: Bool, more label: () -> LoomCaptionContent) {
+-        let width = width - Self.sideInsets
+-        let lineLimit = revealed ? nil : Self.foldedLines
+-        let full = content.measure(width: width, lineLimit: lineLimit)
+-        overflows = full.truncated
+-        if full.truncated, !revealed {
+-            let moreContent = label()
+-            let moreShape = moreContent.measure(width: .greatestFiniteMagnitude, lineLimit: nil)
+-            shape = content.measure(width: width, lineLimit: lineLimit, reserve: moreShape.size.width)
+-            more = (moreContent, moreShape)
+-        } else {
+-            shape = full
+-            more = nil
+-        }
+-    }
+-
+-    public func moreRecord(_ text: Value) -> Value {
+-        guard let more else { return .null }
+-        return .record(["text": text, "w": .double(Double(more.shape.size.width)), "h": .double(Double(more.shape.size.height)), "rtl": .bool(shape.lines.last?.isRightToLeft == true)])
+-    }
+-}
+-
+-public struct LoomStoryCaptionRepost {
+-    public let name: String
+-    public let channel: Bool
+-    public let group: Bool
+-    public private(set) var text: String
+-    public private(set) var textVisible: Bool
+-
+-    public init(name: String, channel: Bool, group: Bool, placeholder: String, loadsText: Bool) {
+-        self.name = name
+-        self.channel = channel
+-        self.group = group
+-        text = placeholder
+-        textVisible = loadsText
+-    }
+-
+-    public mutating func load(_ loaded: String?) {
+-        if let loaded { text = loaded }
+-        textVisible = loaded?.isEmpty == false
+-    }
+-
+-    public var record: Value {
+-        .record([
+-            "name": .string(name),
+-            "channel": .bool(channel),
+-            "group": .bool(group),
+-            "text": .string(text),
+-            "textVisible": .bool(textVisible)
+-        ])
+-    }
+-}
+-
+-open class LoomStoryCaptionState {
+-    public private(set) var content: LoomCaptionContent?
+-    public private(set) var paint = LoomCaptionSurface.Presentation()
+-    public private(set) var revealed = false
+-    public private(set) var animated = false
+-    public private(set) var serial = 0
+-    public private(set) var appear = false
+-    public private(set) var links: [String: LoomCaptionContent.Link] = [:]
+-    public private(set) var emojis: [AnyObject] = []
+-    public var width: CGFloat = -1
+-    public var repost: LoomStoryCaptionRepost?
+-    private var lineCount = -1
+-    private var headers: [(rect: CGRect, firstLine: NSRange)] = []
+-
+-    public init() {}
+-
+-    public func show(_ content: LoomCaptionContent, revealed: Bool, animated: Bool) {
+-        if self.content?.isEqual(to: content) != true {
+-            self.content = content
+-            paint = LoomCaptionSurface.Presentation()
+-            lineCount = -1
+-        }
+-        self.revealed = revealed
+-        self.animated = animated
+-    }
+-
+-    public func clear() {
+-        content = nil
+-        lineCount = -1
+-        animated = false
+-    }
+-
+-    public func removeTargets() {
+-        links = [:]
+-        headers = []
+-        emojis = []
+-    }
+-
+-    public func settle(_ shape: TextSystem.AttributedParagraphShape) {
+-        guard shape.lines.count != lineCount else { return }
+-        lineCount = shape.lines.count
+-        serial += 1
+-        appear = animated
+-    }
+-
+-    public func layout(_ content: LoomCaptionContent, surface: LoomCaptionSurface, tint: LoomColor,
+-                       spoilerColor: LoomColor, snap: (CGRect) -> CGRect, emoji: (Any) -> (source: String, registration: AnyObject)?) -> LoomHostTextLayout? {
+-        var links: [String: LoomCaptionContent.Link] = [:]
+-        for (index, link) in content.links.enumerated() {
+-            links[String(index)] = link
+-        }
+-        self.links = links
+-        headers = surface.codeHeaders
+-        guard let hosted = surface.hosted, content.shaped.length > 0 else { emojis = []; return nil }
+-        var placed: [(range: NSRange, id: String, rect: CGRect)] = []
+-        var registrations: [AnyObject] = []
+-        for mark in content.marks {
+-            guard let rect = hosted.embeddedRect(for: mark.range).map(snap), rect.width > 10, let frame = emoji(mark.value) else { continue }
+-            registrations.append(frame.registration)
+-            placed.append((mark.range, frame.source, rect))
+-        }
+-        emojis = registrations
+-        let paint = self.paint
+-        return LoomHostTextLayout(lines: hosted.lines, origins: hosted.origins, size: hosted.size, lineHeight: hosted.lineHeight,
+-                                  string: content.shaped.string, paletteIdentity: 0, supported: true, links: content.hitLinks, fills: hosted.fills,
+-                                  spoilers: paint.spoilersVisible ? [] : surface.spoilers, spoilerColor: spoilerColor, emojis: placed,
+-                                  decoration: hosted.decoration, inlineMediaTint: tint, onSpoilerReveal: { paint.spoilersVisible = true })
+-    }
+-
+-    public func fields(_ fold: LoomStoryCaptionFold, text: Value, more: Value, spoken: String) -> LoomRecord {
+-        let headers: [Value] = headers.enumerated().map { index, header in
+-            .record(["index": .int(index), "x": .double(Double(header.rect.minX)), "y": .double(Double(header.rect.minY)),
+-                     "w": .double(Double(header.rect.width)), "h": .double(Double(header.rect.height))])
+-        }
+-        return [
+-            "on": .bool(true), "revealed": .bool(revealed), "animated": .bool(animated),
+-            "overflows": .bool(fold.overflows), "serial": .int(serial), "appear": .bool(appear),
+-            "textW": .double(Double(fold.shape.size.width)), "textH": .double(Double(fold.shape.size.height)),
+-            "text": text, "more": more, "headers": .list(headers), "spoken": .string(spoken),
+-            "repost": repost?.record ?? .null,
+-        ]
+-    }
+-
+-    public var emptyFields: LoomRecord {
+-        ["on": .bool(false), "animated": .bool(animated), "repost": repost?.record ?? .null]
+-    }
+-
+-    public func target(_ id: String) -> LoomCaptionTarget? {
+-        guard let link = links[id] else { return nil }
+-        return (link.value as? TextViewFormattedDateData).map { .date($0) } ?? .link(link)
+-    }
+-
+-    public func codeText(at index: Int) -> String? {
+-        guard headers.indices.contains(index) else { return nil }
+-        return content?.codeText(from: headers[index].firstLine)
+-    }
+-}
+diff --git a/packages/InputTextView/Tests/CaptionTextTests/CaptionPanelTests.swift b/packages/InputTextView/Tests/CaptionTextTests/CaptionPanelTests.swift
+index 09736f5a..8513200c 100644
+--- a/packages/InputTextView/Tests/CaptionTextTests/CaptionPanelTests.swift
++++ b/packages/InputTextView/Tests/CaptionTextTests/CaptionPanelTests.swift
+@@ -29,78 +29,6 @@ final class CaptionPanelTests: XCTestCase {
+         Array(repeating: word, count: count).joined(separator: " ")
+     }
+ 
+-    func testStoryCaptionFoldsToTwoLinesAndReservesTheMoreLabel() throws {
+-        for (start, word, rtl) in [("", "caption", false), ("", "שלום", true), ("", "\u{1F921}", false), ("Shabbat\n", "שלום", true), ("שבת שלום\n", "caption", false),
+-                                   ("שבת שלום לכולם מהחוף הכי יפה בארץ\n", "caption", true)] {
+-            let text = content(start + words(word, 80))
+-            let fold = LoomStoryCaptionFold(text, width: 220, revealed: false) { content("Show more") }
+-            let more = try XCTUnwrap(fold.more)
+-            XCTAssertTrue(fold.overflows)
+-            XCTAssertEqual(fold.shape.lines.count, 2)
+-            XCTAssertEqual(fold.shape.size, text.measure(width: 200, lineLimit: 2, reserve: more.shape.size.width).size)
+-            XCTAssertEqual(fold.moreRecord(.string("spans")), .record(["text": .string("spans"), "w": .double(Double(more.shape.size.width)),
+-                                                                       "h": .double(Double(more.shape.size.height)), "rtl": .bool(rtl)]), start + word)
+-        }
+-    }
+-
+-    func testRevealedOrShortStoryCaptionHasNoMoreLabel() {
+-        func fold(_ text: String, revealed: Bool, width: CGFloat = 220) -> LoomStoryCaptionFold {
+-            LoomStoryCaptionFold(content(text), width: width, revealed: revealed) {
+-                XCTFail("the label is not needed")
+-                return content("Show more")
+-            }
+-        }
+-        let open = fold(words("caption", 80), revealed: true)
+-        XCTAssertGreaterThan(open.shape.lines.count, 2)
+-        XCTAssertFalse(open.overflows)
+-        for item in [open, fold("short", revealed: false), fold("", revealed: false), fold("", revealed: false, width: 10)] {
+-            XCTAssertNil(item.more)
+-            XCTAssertEqual(item.moreRecord(.string("spans")), .null)
+-        }
+-    }
+-
+-    func testStoryCaptionAppearsAgainOnlyWhenItsLineCountChanges() throws {
+-        let state = LoomStoryCaptionState(), text = content(words("caption", 40))
+-        func settle(width: CGFloat) { state.settle(text.measure(width: width, lineLimit: nil)) }
+-        state.show(text, revealed: false, animated: false)
+-        settle(width: 200)
+-        settle(width: 200)
+-        XCTAssertEqual(state.serial, 1)
+-        XCTAssertFalse(state.appear)
+-        state.show(content(words("caption", 40)), revealed: true, animated: true)
+-        settle(width: 200)
+-        XCTAssertEqual(state.serial, 1)
+-        settle(width: 100_000)
+-        XCTAssertEqual(state.serial, 2)
+-        XCTAssertTrue(state.appear)
+-    }
+-
+-    func testNewStoryTextHidesSpoilersAgain() {
+-        let state = LoomStoryCaptionState()
+-        state.show(content("a secret"), revealed: false, animated: true)
+-        state.paint.spoilersVisible = true
+-        state.show(content("a secret"), revealed: true, animated: true)
+-        XCTAssertTrue(state.paint.spoilersVisible)
+-        state.show(content("another secret"), revealed: true, animated: true)
+-        XCTAssertFalse(state.paint.spoilersVisible)
+-        state.clear()
+-        XCTAssertNil(state.content)
+-        XCTAssertEqual(state.emptyFields, ["on": .bool(false), "animated": .bool(false), "repost": .null])
+-    }
+-
+-    func testRepostShowsLoadedTextAndHidesAnEmptyOne() {
+-        var repost = LoomStoryCaptionRepost(name: "Name", channel: true, group: false, placeholder: "Story", loadsText: true)
+-        XCTAssertTrue(repost.textVisible)
+-        repost.load("")
+-        XCTAssertFalse(repost.textVisible)
+-        XCTAssertEqual(repost.text, "")
+-        repost.load("text")
+-        XCTAssertTrue(repost.textVisible)
+-        repost.load(nil)
+-        XCTAssertFalse(repost.textVisible)
+-        XCTAssertEqual(repost.record, .record(["name": .string("Name"), "channel": .bool(true), "group": .bool(false), "text": .string("text"), "textVisible": .bool(false)]))
+-    }
+-
+     func testKeysNeverComeBackAndFindTheirSection() {
+         var keys = LoomCaptionPanelKeys()
+         keys.renew(2)
+@@ -149,34 +77,4 @@ final class CaptionPanelTests: XCTestCase {
+         XCTAssertEqual(open["fadeLineBottom"], .null)
+         XCTAssertEqual(open["disclosureBlocks"], .list([]))
+     }
+-
+-    #if !canImport(CoreGraphics)
+-    func testStoryCaptionNamesItsTargetsAndRevealsSpoilers() throws {
+-        let date = TextViewFormattedDateData(text: "", date: 0), code = TextViewBlockQuoteData(id: 1, colors: .init(main: ink), isCode: true, header: .init(.init("copy", font: font, color: ink)))
+-        let text = "link today \u{1F921} secret\nlet a = 1"
+-        let content = content(text, [("link", .link("a")), ("today", .link(date)), ("\u{1F921}", .embedded(NSObject())), ("secret", .spoiler), ("let a = 1", .quote(code))])
+-        let state = LoomStoryCaptionState()
+-        state.show(content, revealed: true, animated: false)
+-        let fold = LoomStoryCaptionFold(content, width: 1000, revealed: true) { content }
+-        state.settle(fold.shape)
+-        let surface = LoomCaptionSurface(content: content, shape: fold.shape, includesLinks: true, ruler: clusterRuler, plain: { (self.font, self.ink) }) { _, _ in { _, _, glyphs in glyphs() } }
+-        func layout() throws -> LoomHostTextLayout {
+-            try XCTUnwrap(state.layout(content, surface: surface, tint: ink, spoilerColor: ink, snap: { $0 }, emoji: { _ in ("frames:story:loop:rate=30:tint", NSObject()) }))
+-        }
+-        XCTAssertEqual(try layout().emojis.map(\.id), ["frames:story:loop:rate=30:tint"])
+-        XCTAssertEqual(try layout().spoilers.map(\.range), [(text as NSString).range(of: "secret")])
+-        guard case let .link(link)? = state.target("0"), case .date? = state.target("1") else { return XCTFail("wrong targets") }
+-        XCTAssertEqual(link.value as? String, "a")
+-        XCTAssertNil(state.target("2"))
+-        XCTAssertEqual(state.codeText(at: 0), "let a = 1")
+-        XCTAssertNil(state.codeText(at: 1))
+-        guard case let .list(headers)? = state.fields(fold, text: .null, more: .null, spoken: "")["headers"] else { return XCTFail("no headers") }
+-        XCTAssertEqual(headers.count, 1)
+-        state.paint.spoilersVisible = true
+-        XCTAssertTrue(try layout().spoilers.isEmpty)
+-        state.removeTargets()
+-        XCTAssertNil(state.target("0"))
+-        XCTAssertTrue(state.emojis.isEmpty)
+-    }
+-    #endif
+ }
+diff --git a/packages/InputTextView/Tests/CaptionTextTests/CaptionTextTests.swift b/packages/InputTextView/Tests/CaptionTextTests/CaptionTextTests.swift
+index cf6faf2e..4b5c8364 100644
+--- a/packages/InputTextView/Tests/CaptionTextTests/CaptionTextTests.swift
++++ b/packages/InputTextView/Tests/CaptionTextTests/CaptionTextTests.swift
+@@ -202,60 +202,19 @@ final class CaptionTextTests: XCTestCase {
+         XCTAssertNotNil(surface(LoomCaptionContent(caption("quote", [("quote", .quote(quote(1)))]))).hosted?.decoration)
+     }
+ 
+-    private func comment(_ content: LoomCaptionContent, width: CGFloat = 1000, cutout: CGSize? = nil, emojis: [LoomCaptionBody.Emoji] = []) -> LoomHostTextLayout? {
+-        LoomCaptionBody(content: content, width: width, cutout: cutout, style: .init(font: font, color: ink, spoilerColor: blue),
+-                        ruler: clusterRuler, emojis: emojis) { _, _ in nil }?.layout
+-    }
+-
+     func testHiddenWordsAreCoveredWhereTheyAreDrawn() throws {
+         for (text, word) in [("Happy birthday\nThe code is 48213, come in and go up", "The code is 48213, come in and go up"), ("הקוד הוא 48213 תודה", "48213"), ("رمز sunflower شكرا", "sunflower"), ("I met דניאל today", "דניאל"), ("הקוד הוא סוד גדול", "סוד")] {
+             for marks in [[(word, .spoiler)], [(word, .spoiler), (text, .quote(quote(1)))]] as [[(String, Format)]] {
+                 let content = LoomCaptionContent(caption(text, marks))
+-                for layout in [surface(content, width: 200, limit: 2).value(content) { _ in nil }.layout, comment(content, width: 200)] {
+-                    let layout = try XCTUnwrap(layout), rects = layout.spoilers.map(\.rect)
+-                    for (line, origin) in zip(layout.lines, layout.origins) {
+-                        guard let ink = line.glyphExtent(of: content.spoilers[0]) else { continue }
+-                        XCTAssertTrue(rects.contains { abs($0.minX - origin.x - ink.minX) < 1 && abs($0.maxX - origin.x - ink.maxX) < 1 && $0.minY < origin.y && $0.maxY > origin.y - 4 }, text)
+-                    }
++                let layout = try XCTUnwrap(surface(content, width: 200, limit: 2).value(content) { _ in nil }.layout), rects = layout.spoilers.map(\.rect)
++                for (line, origin) in zip(layout.lines, layout.origins) {
++                    guard let ink = line.glyphExtent(of: content.spoilers[0]) else { continue }
++                    XCTAssertTrue(rects.contains { abs($0.minX - origin.x - ink.minX) < 1 && abs($0.maxX - origin.x - ink.maxX) < 1 && $0.minY < origin.y && $0.maxY > origin.y - 4 }, text)
+                 }
+             }
+         }
+     }
+ 
+-    func testCommentStartsAfterTheName() throws {
+-        let content = LoomCaptionContent(caption("a comment"))
+-        let plain = try XCTUnwrap(comment(content)), after = try XCTUnwrap(comment(content, cutout: CGSize(width: 60, height: 15)))
+-        XCTAssertEqual(try XCTUnwrap(plain.origins.first).x, 0)
+-        XCTAssertGreaterThanOrEqual(try XCTUnwrap(after.origins.first).x, 60)
+-    }
+-
+-    func testCommentKeepsRulesByLineAndColorsItsSpoilers() throws {
+-        let content = LoomCaptionContent(caption("one\ntwo secret", [("one", .strikethrough), ("two", .underline), ("secret", .spoiler)]))
+-        let layout = try XCTUnwrap(comment(content))
+-        XCTAssertEqual(layout.lineFills.map(\.count), [1, 1])
+-        XCTAssertEqual(layout.spoilers.map(\.range), [NSRange(location: 8, length: 6)])
+-        XCTAssertNotNil(layout.decoration)
+-        XCTAssertNil(try XCTUnwrap(comment(LoomCaptionContent(caption("plain")))).decoration)
+-    }
+-
+-    func testCommentCountsOnlyVisibleEmoji() throws {
+-        let text = "🤡 and 🤡", source = text as NSString
+-        let first = source.range(of: "🤡"), last = source.range(of: "🤡", options: .backwards)
+-        let formats = [first, last].map { (range: $0, format: Format.embedded(Mark())) }
+-        let content = LoomCaptionContent(LoomCaptionSpans(spans: [Span(text, font: LoomFont.systemFont(ofSize: 20), color: ink)], formats: formats))
+-        var asked: [Int] = []
+-        let emojis = [first, NSRange(location: 400, length: 2), last].map { range in
+-            LoomCaptionBody.Emoji(range: range) { index, _ in
+-                asked.append(index)
+-                return index == 0 ? nil : "emoji.\(index)"
+-            }
+-        }
+-        let layout = try XCTUnwrap(comment(content, emojis: emojis))
+-        XCTAssertEqual(asked, [0, 1])
+-        XCTAssertEqual(layout.emojis.map(\.id), ["emoji.1"])
+-        XCTAssertEqual(layout.emojis.map(\.range), [last])
+-    }
+-
+     func testSectionNamesItsLinksDatesAndEmoji() throws {
+         let mark = Mark(), date = TextViewFormattedDateData(text: "", date: 0)
+         let content = LoomCaptionContent(caption("link today 🤡 secret", [("link", .link("a")), ("today", .formattedDate(date)), ("🤡", .embedded(mark)), ("secret", .spoiler)]))
+diff --git a/packages/LoomTelegram/Sources/LoomTelegram/Resources/families/stories.loom b/packages/LoomTelegram/Sources/LoomTelegram/Resources/families/stories.loom
+index b1e64e4f..d941e206 100644
+--- a/packages/LoomTelegram/Sources/LoomTelegram/Resources/families/stories.loom
++++ b/packages/LoomTelegram/Sources/LoomTelegram/Resources/families/stories.loom
+@@ -179,9 +179,9 @@ component StoryReplyToggle(t) {
+ }
+ component StoryStreamText(t) {
+     if t.glow {
+-        Text(spans: t.s).color(t.ink ?? "text").font(size: t.size ?? 13).padding(h: 2, v: 3).margin(leading: t.x - 2, top: t.y - 3).shadow(color: "#000000", radius: 3, opacity: 0.8, path: false).accessibility(role: "none")
++        Text(spans: t.s).color(t.ink ?? "text").font(size: t.size ?? 13).textAlign(.natural).firstLineIndent(t.indent ?? 0).frame(maxWidth: t.limit).padding(h: 2, v: 3).margin(leading: t.x - 2, top: t.y - 3).shadow(color: "#000000", radius: 3, opacity: 0.8, path: false).accessibility(role: "none")
+     } else {
+-        Text(spans: t.s).color(t.ink ?? "text").font(size: t.size ?? 13).padding(h: 2, v: 3).margin(leading: t.x - 2, top: t.y - 3).accessibility(role: "none")
++        Text(spans: t.s).color(t.ink ?? "text").font(size: t.size ?? 13).textAlign(.natural).firstLineIndent(t.indent ?? 0).frame(maxWidth: t.limit).padding(h: 2, v: 3).margin(leading: t.x - 2, top: t.y - 3).accessibility(role: "none")
+     }
+ }
+ component StoryStreamMessage(r) {
+diff --git a/packages/StoriesUI/Sources/StoriesUI/Loom/stories.stream.messages.test.loom b/packages/StoriesUI/Sources/StoriesUI/Loom/stories.stream.messages.test.loom
+index 2cb89ea9..c948babd 100644
+--- a/packages/StoriesUI/Sources/StoriesUI/Loom/stories.stream.messages.test.loom
++++ b/packages/StoriesUI/Sources/StoriesUI/Loom/stories.stream.messages.test.loom
+@@ -117,3 +117,20 @@ test "Insert timing and flashes survive reordering until a row leaves" {
+     expect(!streamPlan.rows[0].ins && streamPlan.rows[0].it0 == 9 && streamPlan.rows[0].d == 0)
+     expect(streamPlan.rows[1].it0 == 5 && streamPlan.rows[1].position == nil)
+ }
++
++test "a comment starts after the name and goes on below it" {
++    expect(call("streamParts", [["title": "Ada", "ink": "#ffffff", "text": "Hi", "entities": [], "emoji": ["7": "frames:k:once"], "colors": ["link": "#0000ff", "code": "#00ff00", "pre": "#ffff00"]]]).body.indent == call("streamParts", [["title": "Ada", "ink": "#ffffff", "text": "Hi", "entities": [], "emoji": ["7": "frames:k:once"], "colors": ["link": "#0000ff", "code": "#00ff00", "pre": "#ffff00"]]]).name.w + 5)
++    expect(call("streamParts", [["title": "Ada", "ink": "#ffffff", "text": "Hi", "entities": [], "emoji": ["7": "frames:k:once"], "colors": ["link": "#0000ff", "code": "#00ff00", "pre": "#ffff00"]]]).body.lines == 1)
++    expect(call("streamParts", [["title": "Ada", "ink": "#ffffff", "text": "Hi", "entities": [], "emoji": ["7": "frames:k:once"], "colors": ["link": "#0000ff", "code": "#00ff00", "pre": "#ffff00"]]]).body.w > call("streamParts", [["title": "Ada", "ink": "#ffffff", "text": "Hi", "entities": [], "emoji": ["7": "frames:k:once"], "colors": ["link": "#0000ff", "code": "#00ff00", "pre": "#ffff00"]]]).body.indent)
++    expect(call("streamParts", [["title": "Ada", "ink": "#ffffff", "text": "We made tea by the lake and then went up the hill to see the whole city from there", "entities": [], "emoji": ["7": "frames:k:once"], "colors": ["link": "#0000ff", "code": "#00ff00", "pre": "#ffff00"]]]).body.lines > 1)
++    expect(call("streamParts", [["title": "Ada", "ink": "#ffffff", "text": "We made tea by the lake and then went up the hill to see the whole city from there", "entities": [], "emoji": ["7": "frames:k:once"], "colors": ["link": "#0000ff", "code": "#00ff00", "pre": "#ffff00"]]]).body.w <= 200)
++    expect(call("streamParts", [["title": "Ada", "ink": "#ffffff", "text": "We made tea by the lake and then went up the hill to see the whole city from there", "entities": [], "emoji": ["7": "frames:k:once"], "colors": ["link": "#0000ff", "code": "#00ff00", "pre": "#ffff00"]]]).body.h == call("streamParts", [["title": "Ada", "ink": "#ffffff", "text": "We made tea by the lake and then went up the hill to see the whole city from there", "entities": [], "emoji": ["7": "frames:k:once"], "colors": ["link": "#0000ff", "code": "#00ff00", "pre": "#ffff00"]]]).body.lines * call("streamParts", [["title": "Ada", "ink": "#ffffff", "text": "Hi", "entities": [], "emoji": ["7": "frames:k:once"], "colors": ["link": "#0000ff", "code": "#00ff00", "pre": "#ffff00"]]]).body.h)
++    expect(call("streamParts", [["title": "Ada", "ink": "#ffffff", "text": "Hi", "entities": [], "emoji": ["7": "frames:k:once"], "colors": ["link": "#0000ff", "code": "#00ff00", "pre": "#ffff00"], "blur": true]]).body.indent == 0)
++}
++
++test "a comment shows its links, hidden words and emoji and opens nothing" {
++    expect(call("streamParts", [["title": "Ada", "ink": "#ffffff", "text": "see x.org now", "entities": [["type": "url", "offset": 4, "length": 5]], "emoji": ["7": "frames:k:once"], "colors": ["link": "#0000ff", "code": "#00ff00", "pre": "#ffff00"]]]).body.s[1] == ["text": "x.org", "color": "#0000ff"])
++    expect(call("streamParts", [["title": "Ada", "ink": "#ffffff", "text": "a secret", "entities": [["type": "spoiler", "offset": 2, "length": 6]], "emoji": ["7": "frames:k:once"], "colors": ["link": "#0000ff", "code": "#00ff00", "pre": "#ffff00"]]]).body.s[1].spoiler)
++    expect(call("streamParts", [["title": "Ada", "ink": "#ffffff", "text": "a X", "entities": [["type": "customEmoji", "fileId": "7", "offset": 2, "length": 1]], "emoji": ["7": "frames:k:once"], "colors": ["link": "#0000ff", "code": "#00ff00", "pre": "#ffff00"]]]).body.s[1].emoji == "frames:k:once")
++    expect(call("streamParts", [["title": "Ada", "ink": "#ffffff", "text": "a X", "entities": [["type": "customEmoji", "fileId": "8", "offset": 2, "length": 1]], "emoji": ["7": "frames:k:once"], "colors": ["link": "#0000ff", "code": "#00ff00", "pre": "#ffff00"]]]).body.s[1].emoji == nil)
++}
+diff --git a/packages/StoriesUI/Sources/StoriesUI/Loom/stories.stream.row.loom b/packages/StoriesUI/Sources/StoriesUI/Loom/stories.stream.row.loom
+index 1f62276b..d9992fd3 100644
+--- a/packages/StoriesUI/Sources/StoriesUI/Loom/stories.stream.row.loom
++++ b/packages/StoriesUI/Sources/StoriesUI/Loom/stories.stream.row.loom
+@@ -1,4 +1,8 @@
++import entities from "telegram:entities"
+ import text
++import "./stories.text.loom"
++
++let streamBodyWidth = 200
+ 
+ func streamLabel(id, value, size, weight, ink) {
+     let spans = [["text": value, "size": size, "weight": weight, "color": ink]]
+@@ -20,9 +24,31 @@ func streamPrice(price) {
+         "icon": ["id": key + "Star", "n": price.star, "x": price.alone ? lead - 1 : 0, "y": price.alone ? 0 : 1, "w": star[0], "h": star[1]]]
+ }
+ 
++func streamStyle(c) = ["inert": true, "bold": ["weight": "bold"], "link": ["color": c.link], "custom": ["color": c.link], "quoteColor": c.link,
++    "code": ["mono": true, "color": c.code], "pre": ["mono": true, "color": c.pre]]
++
++func streamSpans(r) = map(entities.spans(r.text, r.entities, streamStyle(r.colors)), s => s.emoji == nil ? s : [...s, "emoji": r.emoji[s.emoji]])
++
++func streamAfterName(spans, words, lead) {
++    let opening = first(text.lines(spans, 13, streamBodyWidth - lead)) ?? ["length": 0, "width": 0]
++    let rest = text.measure(textRuns(words, [["offset": 0, "length": opening.length, "replacement": ""]]) ?? [], ["size": 13, "rendered": true], streamBodyWidth)
++    let line = text.measure("X", ["size": 13, "rendered": true])[1]
++    return ["w": max(lead + ceil(opening.width), rest[0]), "h": line + rest[1], "lines": 1 + rest[2]]
++}
++
++func streamBody(raw, name) {
++    let r = storyWords(raw)
++    let spans = streamSpans(r)
++    let lead = r.blur ? 0 : name.w + 5
++    let whole = text.measure(spans, ["size": 13, "rendered": true], streamBodyWidth)
++    let box = lead == 0 ? ["w": whole[0], "h": whole[1], "lines": whole[2]] : streamAfterName(spans, r.text, lead)
++    return [...box, "id": "body", "s": spans, "ink": r.ink, "indent": lead, "limit": streamBodyWidth]
++}
++
+ func streamParts(r) {
++    let name = streamLabel("name", (r.rank == nil ? "" : "     ") + r.title, 13, "medium", r.ink)
+     let price = r.price == nil ? nil : streamPrice(r.price)
+-    return [...r, "name": streamLabel("name", (r.rank == nil ? "" : "     ") + r.title, 13, "medium", r.ink),
++    return [...r, "name": name, "body": r.text == nil ? nil : streamBody(r, name),
+         "amount": r.price.alone ? price : nil, "badge": r.price.alone ? nil : price,
+         "admin": r.blur ? streamLabel("admin", l10n("Story.LiveStream.Message.Admin"), 11, "regular", r.dim) : nil,
+         "rank": r.rank == nil ? nil : streamLabel("position", r.rank, 10, "regular", "#000000")]
+diff --git a/packages/StoriesUI/Sources/StoriesUI/Loom/stories.text.loom b/packages/StoriesUI/Sources/StoriesUI/Loom/stories.text.loom
+new file mode 100644
+index 00000000..8a0661df
+--- /dev/null
++++ b/packages/StoriesUI/Sources/StoriesUI/Loom/stories.text.loom
+@@ -0,0 +1,11 @@
++func isPicture(e) = e.type == "customEmoji"
++
++func placed(list, at) = reduce(filter(list, e => isPicture(e) && e.offset + e.length <= at), at, (sum, e) => sum + 2 - e.length)
++
++func pictured(text, list) = count(filter(list, e => isPicture(e))) > 0
++    ? join(map(textRuns(text, map(filter(list, e => isPicture(e)), e => ["offset": e.offset, "length": e.length, "replacement": "🤡"])) ?? [], s => s.text), "") : text
++
++func placedEntity(list, e) = [...e, "type": e.type == "date" ? "custom" : e.type, "value": e.date,
++    "offset": placed(list, e.offset), "length": placed(list, e.offset + e.length) - placed(list, e.offset)]
++
++func storyWords(f) = [...f, "text": pictured(f.text, f.entities), "entities": map(f.entities, e => placedEntity(f.entities, e))]
+diff --git a/packages/StoriesUI/Sources/StoriesUI/Loom/stories.viewer.chrome.loom b/packages/StoriesUI/Sources/StoriesUI/Loom/stories.viewer.chrome.loom
+index c383cc11..af4343bc 100644
+--- a/packages/StoriesUI/Sources/StoriesUI/Loom/stories.viewer.chrome.loom
++++ b/packages/StoriesUI/Sources/StoriesUI/Loom/stories.viewer.chrome.loom
+@@ -7,6 +7,8 @@ meta widthState = "width"
+ meta heightState = "height"
+ 
+ import counts from "telegram:counts"
++import entities from "telegram:entities"
++import "./stories.text.loom"
+ import "./stories.viewer.clock.loom"
+ import app
+ import scroll
+@@ -150,10 +152,49 @@ func repostLayout(r, w) {
+         "textOn": r.textVisible, "textSpans": body.spans]
+ }
+ 
++func captionInk() = ["color": "text"]
++func captionLink() = ["color": "text", "underline": true]
++func captionStyle() = ["bold": ["weight": "bold"], "code": ["mono": true, "color": "text"], "url": captionLink(), "email": captionLink(), "mention": captionLink(),
++    "hashtag": captionLink(), "textUrl": captionLink(), "textMention": captionLink(), "botCommand": captionInk(), "phone": captionInk(), "bankCard": captionInk(),
++    "tonAddress": captionInk(), "custom": captionInk()]
++
++func captionRuns(f, marks) = map(textRuns(f.text, marks) ?? [], s => [...s, "color": "text", "emoji": s.emoji == nil ? nil : f.emoji[s.emoji]])
++func captionInset(marks, at) = count(filter(marks, m => m.quote != nil && m.offset <= at && at < m.offset + m.length)) > 0 ? 28 : 0
++func shownEnd(clusters) = count(clusters) == 0 ? 0 : max(map(clusters, c => c.index + c.length))
++func captionEnd(f, marks, start, room) = start + shownEnd(filter(text.clusters(textRuns(f.text, marks + [["offset": 0, "length": start, "replacement": ""]]) ?? [], f.size, room - captionInset(marks, start), 1), c => c.index >= 0 && !c.truncation && trim(c.text) != ""))
++func captionCut(marks, end) = map(filter(marks, m => m.offset < end), m => [...m, "length": min(m.offset + m.length, end) - m.offset]) + [["offset": end, "length": 1000000, "replacement": "…"]]
++
++func captionLayout(f, old, w) {
++    let room = max(1, w - 20)
++    let marks = entities.marks(f.entities, captionStyle())
++    let whole = captionRuns(f, marks)
++    let overflows = !f.revealed && text.measure(whole, ["size": f.size, "rendered": true], room)[2] > 2
++    let lines = overflows ? text.lines(whole, f.size, room - captionInset(marks, 0)) : []
++    let label = [["text": l10n("StoryItem.Text.ShowMore"), "weight": "bold", "color": "text"]]
++    let extent = overflows ? text.measure(label, ["size": f.size]) : [0, 0]
++    let shown = overflows ? map(captionRuns(f, captionCut(marks, captionEnd(f, marks, lines[1].index, room - extent[0]))), s => [...s, "link": nil]) : whole
++    let size = text.measure(shown, ["size": f.size, "rendered": true], room)
++    let same = old.on && old.source == f.text
++    let changed = !same || old.lines != size[2]
++    let more = overflows ? ["text": label, "w": extent[0], "h": extent[1], "rtl": last(text.frames(shown, f.size, room, 2)).rtl] : nil
++    return [...f, "source": f.text, "text": shown, "textW": size[0], "textH": size[1], "lines": size[2], "overflows": overflows, "more": more, "copies": count(filter(shown, s => s.quote.link != nil)) > 0,
++        "serial": (old.serial ?? 0) + (changed ? 1 : 0), "appear": f.animated && changed && !same,
++        "endsLeft": overflows ? more.rtl : f.revealed && same && old.endsLeft == true, "h": min(size[1] + 20, 228)]
++}
++
+ on setCaption(f, w) {
+-    let h = f.on ? min(f.textH + 20, 228) : 0
+-    let left = f.more != nil ? f.more.rtl == true : f.revealed == true && f.spoken == cap.spoken && cap.endsLeft == true
+-    cap = [...f, "endsLeft": left, "appear": f.appear == true && f.spoken != cap.spoken, "h": h, "repost": f.repost == nil ? ["on": false] : repostLayout(f.repost, w)]
++    cap = [...(f.on ? captionLayout(storyWords(f), cap, w) : [...f, "h": 0]), "repost": f.repost == nil ? ["on": false] : repostLayout(f.repost, w)]
++}
++
++on captionPress(url) {
++    if !startsWith(url, "pre:") {
++        emit("captionLink", url)
++    } else if protected {
++        ui.toast(l10n("Story.Input.CantShare"))
++    } else {
++        emit("captionCopyCode", url)
++        ui.toast(l10n("Share.Link.Copied"))
++    }
+ }
+ 
+ func captionRevealable() = cap.overflows && !cap.revealed
+@@ -604,31 +645,20 @@ component CaptionRepost() {
+ component CaptionBody() {
+     ZStack(alignment: .topLeading) {
+         MeasuredText(spans: cap.text)
++            .font(size: cap.size)
++            .textAlign(.natural)
+             .padding(h: 2, v: 3)
+             .frame(width: cap.textW + 4, height: cap.textH + 6)
+             .margin(leading: captionX() - 2, top: 7)
+             .selectable(!captionRevealable())
+-            .disabled(captionRevealable())
++            .disabled(captionRevealable() && !cap.copies)
+             .keyframes(opacity: cap.appear ? [0, 1] : [], duration: 0.2, curve: "easeOut", restart: cap.serial)
+             .accessibility("", role: "staticText", value: cap.spoken)
+-            .onLink { emit("captionLink", url) }
++            .onLink { emit("captionPress", url) }
+             .id("captionText")
+-        for header in slice(cap.headers, 0, 64) key header.index {
+-            Surface(role: "plain") {}.frame(width: header.w, height: header.h)
+-                .margin(leading: captionX() + header.x, top: 10 + header.y)
+-                .cursor("pointingHand")
+-                .onTap {
+-                    if protected {
+-                        ui.toast(l10n("Story.Input.CantShare"))
+-                    } else {
+-                        emit("captionCopyCode", header.index)
+-                        ui.toast(l10n("Share.Link.Copied"))
+-                    }
+-                }
+-                .id("captionCode." + header.index)
+-        }
+         if cap.more != nil {
+             MeasuredText(spans: cap.more.text)
++                .font(size: cap.size)
+                 .frame(width: cap.more.w, height: cap.more.h)
+                 .margin(leading: cap.endsLeft ? 10 : width - cap.more.w - 10, top: cap.textH + 10 - cap.more.h)
+                 .keyframes(opacity: cap.animated ? [0, 1] : [], duration: 0.2, curve: "easeOut", restart: cap.serial)
+diff --git a/packages/StoriesUI/Sources/StoriesUI/Loom/stories.viewer.chrome.test.loom b/packages/StoriesUI/Sources/StoriesUI/Loom/stories.viewer.chrome.test.loom
+index f1828eb1..9465301e 100644
+--- a/packages/StoriesUI/Sources/StoriesUI/Loom/stories.viewer.chrome.test.loom
++++ b/packages/StoriesUI/Sources/StoriesUI/Loom/stories.viewer.chrome.test.loom
+@@ -1057,14 +1057,16 @@ test "a long author keeps to one line, and a repost or a live story stands witho
+ }
+ 
+ test "a caption keeps its lines while it unfolds and folds, and fades only into other words" {
+-    handle("setCaption", args: [["on": true, "revealed": false, "animated": true, "overflows": true, "serial": 1, "appear": true, "textW": 336, "textH": 34, "text": [["text": "One two"]], "headers": [], "more": ["w": 60, "h": 17, "text": [["text": "Show more"]]], "spoken": "One two three"], 360])
+-    expect(cap.appear)
+-    handle("setCaption", args: [["on": true, "revealed": true, "animated": true, "overflows": true, "serial": 2, "appear": true, "textW": 336, "textH": 136, "text": [["text": "One two three"]], "headers": [], "more": nil, "spoken": "One two three"], 360])
+-    expect(!cap.appear && cap.animated && cap.h == 156 && element("captionText").text == "One two three")
+-    handle("setCaption", args: [["on": true, "revealed": false, "animated": true, "overflows": true, "serial": 3, "appear": true, "textW": 336, "textH": 34, "text": [["text": "One two"]], "headers": [], "more": ["w": 60, "h": 17, "text": [["text": "Show more"]]], "spoken": "One two three"], 360])
+-    expect(!cap.appear && cap.animated && cap.h == 54 && element("captionMore").exists)
+-    handle("setCaption", args: [["on": true, "revealed": false, "animated": true, "overflows": true, "serial": 4, "appear": true, "textW": 336, "textH": 34, "text": [["text": "Four five"]], "headers": [], "more": ["w": 60, "h": 17, "text": [["text": "Show more"]]], "spoken": "Four five six"], 360])
+-    expect(cap.appear)
++    handle("setCaption", args: [["on": true, "revealed": false, "animated": true, "text": "We got up early in the morning and went up the hill, and from there you could see the whole city. Then we made tea by the lake.", "entities": [], "emoji": ["7": "frames:k:loop"], "size": 14, "spoken": "We got up ea"], 360])
++    expect(cap.appear && cap.overflows && cap.lines == 2 && element("captionMore").exists)
++    handle("setCaption", args: [["on": true, "revealed": true, "animated": true, "text": "We got up early in the morning and went up the hill, and from there you could see the whole city. Then we made tea by the lake.", "entities": [], "emoji": ["7": "frames:k:loop"], "size": 14, "spoken": "We got up ea"], 360])
++    expect(!cap.appear && cap.animated && cap.lines > 2 && cap.serial == 2 && element("captionText").text == "We got up early in the morning and went up the hill, and from there you could see the whole city. Then we made tea by the lake.")
++    handle("setCaption", args: [["on": true, "revealed": false, "animated": true, "text": "We got up early in the morning and went up the hill, and from there you could see the whole city. Then we made tea by the lake.", "entities": [], "emoji": ["7": "frames:k:loop"], "size": 14, "spoken": "We got up ea"], 360])
++    expect(!cap.appear && cap.animated && cap.h == cap.textH + 20 && cap.serial == 3)
++    handle("setCaption", args: [["on": true, "revealed": false, "animated": true, "text": "We got up early in the morning and went up the hill, and from there you could see the whole city. Then we made tea by the lake.", "entities": [], "emoji": ["7": "frames:k:loop"], "size": 14, "spoken": "We got up ea"], 360])
++    expect(!cap.appear && cap.serial == 3)
++    handle("setCaption", args: [["on": true, "revealed": false, "animated": true, "text": "Four five", "entities": [], "emoji": ["7": "frames:k:loop"], "size": 14, "spoken": "Four five"], 360])
++    expect(cap.appear && !cap.overflows && !element("captionMore").exists)
+ }
+ 
+ test "music reads title and artist without premeasured host text" {
+@@ -1080,7 +1082,7 @@ test "music reads title and artist without premeasured host text" {
+ }
+ 
+ test "reposts and weather use the original plain values in spans" {
+-    handle("setCaption", args: [["on": true, "textH": 40, "repost": ["name": "Alice", "channel": true, "text": "Story", "textVisible": true]], 320])
++    handle("setCaption", args: [["on": true, "revealed": false, "animated": false, "text": "", "entities": [], "emoji": [:], "size": 14, "spoken": "", "repost": ["name": "Alice", "channel": true, "text": "Story", "textVisible": true]], 320])
+     expect(cap.repost.nameSpans[0].image == "theme:Icon_Reply_Channel:white")
+     expect(cap.repost.label == "Alice" && cap.repost.textSpans[0].text == "Story")
+     expect(cap.repost.limit == 285 && cap.repost.tall)
+@@ -1090,69 +1092,84 @@ test "reposts and weather use the original plain values in spans" {
+ 
+ test "a concealed caption that overflows sits on the bottom edge, shows Show more and toggles on a tap" {
+     set(height: 500)
+-    handle("setCaption", args: [["on": true, "revealed": false, "animated": false, "overflows": true, "serial": 1, "appear": false, "textW": 336, "textH": 34, "text": [["text": "Two lines of story caption text"]], "spoken": "Two lines of story caption text", "headers": [], "more": ["text": [["text": "Show more"]], "w": 70, "h": 16]], 360])
+-    expect(cap.h == 54)
+-    expect(element("captionScroll").frame.y == 446 && element("captionScroll").frame.height == 54)
+-    expect(element("captionText").frame.x == 8 && element("captionText").frame.y == 453)
+-    expect(element("captionText").disabled)
+-    expect(element("captionMore").frame.x == 280 && element("captionMore").frame.y == 474)
++    handle("setCaption", args: [["on": true, "revealed": false, "animated": false, "text": "We got up early in the morning and went up the hill, and from there you could see the whole city. Then we made tea by the lake.", "entities": [], "emoji": ["7": "frames:k:loop"], "size": 14, "spoken": "We got up ea"], 360])
++    expect(cap.h == cap.textH + 20 && cap.textW <= 340)
++    expect(element("captionScroll").frame.y == 500 - cap.h && element("captionScroll").frame.height == cap.h)
++    expect(element("captionText").frame.x == 8 && element("captionText").disabled)
++    expect(element("captionMore").frame.x == 350 - cap.more.w)
+     tap("captionMore")
+     expectEvent("captionToggle", count: 1)
+     tap("captionScroll")
+     expectEvent("captionToggle", count: 2)
+ }
+ 
+-test "Show more stands at the end of the last line, on the left when that line runs from right to left" {
+-    set(height: 500)
+-    handle("setCaption", args: [["on": true, "revealed": false, "animated": false, "overflows": true, "serial": 1, "appear": false, "textW": 320, "textH": 34, "text": [["text": "امروز صبح زود از خواب بیدار شدیم و به کوه رفتیم. هوا بسیار خوب بود و از بالا تمام شهر دیده میشد. بعد کنار دریاچه چای درست کردیم."]], "spoken": "امروز صبح زود از خواب بیدار شدیم و به کوه رفتیم. هوا بسیار خوب بود و از بالا تمام شهر دیده میشد. بعد کنار دریاچه چای درست کردیم.", "headers": [["index": 0, "x": 4, "y": 0, "w": 100, "h": 20]], "more": ["text": [["text": "Show more"]], "w": 70, "h": 16, "rtl": true]], 360])
+-    expect(element("captionMore").frame.x == 10 && element("captionText").frame.x == 28 && element("captionCode.0").frame.x == 34)
+-    tap("captionMore")
+-    expectEvent("captionToggle", count: 1)
+-    handle("setCaption", args: [["on": true, "revealed": true, "animated": false, "overflows": false, "serial": 1, "appear": false, "textW": 330, "textH": 51, "text": [["text": "امروز صبح زود از خواب بیدار شدیم و به کوه رفتیم. هوا بسیار خوب بود و از بالا تمام شهر دیده میشد. بعد کنار دریاچه چای درست کردیم."]], "spoken": "امروز صبح زود از خواب بیدار شدیم و به کوه رفتیم. هوا بسیار خوب بود و از بالا تمام شهر دیده میشد. بعد کنار دریاچه چای درست کردیم.", "headers": [["index": 0, "x": 4, "y": 0, "w": 100, "h": 20]], "more": nil], 360])
+-    expect(!element("captionMore").exists && element("captionText").frame.x == 18)
+-    handle("setCaption", args: [["on": true, "revealed": false, "animated": false, "overflows": true, "serial": 1, "appear": false, "textW": 320, "textH": 34, "text": [["text": "We got up early in the morning and went up the hill, and from there you could see the whole city. Then we made tea by the lake."]], "spoken": "We got up early in the morning and went up the hill, and from there you could see the whole city. Then we made tea by the lake.", "headers": [["index": 0, "x": 4, "y": 0, "w": 100, "h": 20]], "more": ["text": [["text": "Show more"]], "w": 70, "h": 16, "rtl": false]], 360])
+-    expect(element("captionMore").frame.x == 280 && element("captionText").frame.x == 8 && element("captionCode.0").frame.x == 14)
+-    handle("setCaption", args: [["on": true, "revealed": false, "animated": false, "overflows": true, "serial": 1, "appear": false, "textW": 320, "textH": 34, "text": [["text": "A day outside\nامروز صبح زود از خواب بیدار شدیم و به کوه رفتیم. هوا بسیار خوب بود و از بالا تمام شهر دیده میشد. بعد کنار دریاچه چای درست کردیم."]], "spoken": "A day outside\nامروز صبح زود از خواب بیدار شدیم و به کوه رفتیم. هوا بسیار خوب بود و از بالا تمام شهر دیده میشد. بعد کنار دریاچه چای درست کردیم.", "headers": [["index": 0, "x": 4, "y": 0, "w": 100, "h": 20]], "more": ["text": [["text": "Show more"]], "w": 70, "h": 16, "rtl": true]], 360])
+-    expect(element("captionMore").frame.x == 10)
+-    handle("setCaption", args: [["on": true, "revealed": false, "animated": false, "overflows": true, "serial": 1, "appear": false, "textW": 320, "textH": 34, "text": [["text": "امروز\nWe got up early in the morning and went up the hill, and from there you could see the whole city. Then we made tea by the lake."]], "spoken": "امروز\nWe got up early in the morning and went up the hill, and from there you could see the whole city. Then we made tea by the lake.", "headers": [["index": 0, "x": 4, "y": 0, "w": 100, "h": 20]], "more": ["text": [["text": "Show more"]], "w": 70, "h": 16, "rtl": false]], 360])
+-    expect(element("captionMore").frame.x == 280)
+-    handle("setCaption", args: [["on": true, "revealed": false, "animated": false, "overflows": false, "serial": 1, "appear": false, "textW": 60, "textH": 17, "text": [["text": "סוף"]], "spoken": "סוף", "headers": [["index": 0, "x": 4, "y": 0, "w": 100, "h": 20]], "more": nil], 360])
+-    expect(element("captionText").frame.x == 8)
+-    handle("setCaption", args: [["on": true, "revealed": false, "animated": false, "overflows": true, "serial": 1, "appear": false, "textW": 320, "textH": 34, "text": [["text": "שבת שלום לכולם מהחוף הכי יפה בארץ, מחכים לכם כאן\n#telaviv #beach #shabbat\n#summer"]], "spoken": "שבת שלום לכולם מהחוף הכי יפה בארץ, מחכים לכם כאן\n#telaviv #beach #shabbat\n#summer", "headers": [], "more": ["text": [["text": "Show more"]], "w": 70, "h": 16, "rtl": true]], 360])
+-    expect(element("captionMore").frame.x == 10 && element("captionText").frame.x == 28)
+-    handle("setCaption", args: [["on": true, "revealed": false, "animated": false, "overflows": true, "serial": 1, "appear": false, "textW": 320, "textH": 34, "text": [["text": "Friday night dinner with the whole family, best wishes\nשבת שלום לכולם\nוחג שמח"]], "spoken": "Friday night dinner with the whole family, best wishes\nשבת שלום לכולם\nוחג שמח", "headers": [], "more": ["text": [["text": "Show more"]], "w": 70, "h": 16, "rtl": false]], 360])
++test "the last line leaves room for Show more, and the ellipsis stands for the rest" {
++    handle("setCaption", args: [["on": true, "revealed": false, "animated": false, "text": "We got up early in the morning and went up the hill, and from there you could see the whole city. Then we made tea by the lake.", "entities": [], "emoji": ["7": "frames:k:loop"], "size": 14, "spoken": "We got up ea"], 360])
++    expect(endsWith(element("captionText").text, "…"))
++    expect(captionEnd(["text": "one two three four five six seven", "emoji": [:], "size": 14], [], 0, 100) < captionEnd(["text": "one two three four five six seven", "emoji": [:], "size": 14], [], 0, 160))
++    handle("setCaption", args: [["on": true, "revealed": false, "animated": false, "text": "One\nTwo\nThree", "entities": [], "emoji": ["7": "frames:k:loop"], "size": 14, "spoken": "One\nTwo\nTh"], 360])
++    expect(element("captionText").text == "One\nTwo…")
++    handle("setCaption", args: [["on": true, "revealed": false, "animated": false, "text": "One\nTwo", "entities": [], "emoji": ["7": "frames:k:loop"], "size": 14, "spoken": "One\nTwo"], 360])
++    expect(!cap.overflows && element("captionText").text == "One\nTwo")
++}
++
++test "a folded caption opens no links, but the header of its code still copies" {
++    handle("setCaption", args: [["on": true, "revealed": false, "animated": false, "text": "let a = 1\nsee x.org\nmore\nand more", "entities": [["type": "pre", "language": "swift", "offset": 0, "length": 9], ["type": "url", "offset": 14, "length": 5]], "emoji": [:], "size": 14, "spoken": "code"], 360])
++    expect(cap.overflows && cap.copies && cap.text[0].quote.link == "pre:0" && !element("captionText").disabled)
++    expect(cap.text[2].text == "x.org" && cap.text[2].link == nil)
++    handle("setCaption", args: [["on": true, "revealed": false, "animated": false, "text": "see x.org\nand\nmore", "entities": [["type": "url", "offset": 4, "length": 5]], "emoji": [:], "size": 14, "spoken": "link"], 360])
++    expect(cap.overflows && !cap.copies && element("captionText").disabled)
++}
++
++test "a folded quote ends before Show more" {
++    handle("setCaption", args: [["on": true, "revealed": false, "animated": false, "text": "Then a quote that is quite long and does not fit into two lines of this caption at all, because it goes on and on", "entities": [["type": "quote", "offset": 0, "length": 113]], "emoji": [:], "size": 14, "spoken": "quote"], 360])
++    expect(cap.overflows && cap.lines == 2 && endsWith(element("captionText").text, "…"))
++    expect(captionEnd(["text": "one two three four five six seven", "emoji": [:], "size": 14], [["offset": 0, "length": 33, "quote": ["id": "q"]]], 0, 160) < captionEnd(["text": "one two three four five six seven", "emoji": [:], "size": 14], [], 0, 160))
++}
++
++test "Show more stands on the side where the last line ends" {
++    set(cap: ["on": true, "revealed": false, "animated": false, "h": 54, "size": 14, "textW": 300, "textH": 34, "text": [["text": "Words"]], "overflows": true, "copies": false, "serial": 1, "appear": false, "endsLeft": true, "spoken": "Words", "repost": ["on": false], "more": ["text": [["text": "Show more"]], "w": 70, "h": 17, "rtl": true]])
++    expect(element("captionMore").frame.x == 10 && element("captionText").frame.x == 48)
++    set(cap: ["on": true, "revealed": true, "animated": false, "h": 54, "size": 14, "textW": 300, "textH": 34, "text": [["text": "Words"]], "overflows": false, "copies": false, "serial": 1, "appear": false, "endsLeft": true, "spoken": "Words", "repost": ["on": false], "more": nil])
++    expect(!element("captionMore").exists && element("captionText").frame.x == 48)
++    set(cap: ["on": true, "revealed": false, "animated": false, "h": 54, "size": 14, "textW": 300, "textH": 34, "text": [["text": "Words"]], "overflows": true, "copies": false, "serial": 1, "appear": false, "endsLeft": false, "spoken": "Words", "repost": ["on": false], "more": ["text": [["text": "Show more"]], "w": 70, "h": 17, "rtl": false]])
+     expect(element("captionMore").frame.x == 280 && element("captionText").frame.x == 8)
+ }
+ 
++test "links, dates and code answer with their place in the shown text" {
++    handle("setCaption", args: [["on": true, "revealed": true, "animated": false, "text": "A 👨‍👩‍👧 x.org today", "entities": [["type": "customEmoji", "fileId": "7", "offset": 2, "length": 8], ["type": "url", "offset": 11, "length": 5], ["type": "date", "date": 1700000000, "offset": 17, "length": 5]], "emoji": ["7": "frames:k:loop"], "size": 14, "spoken": "A 👨‍👩‍👧 x.or"], 360])
++    expect(element("captionText").text == "A 🤡 x.org today")
++    expect(cap.text[1].emoji == "frames:k:loop")
++    expect(cap.text[3].link == "5" && cap.text[3].underline)
++    expect(cap.text[5].link == "11" && cap.text[5].underline == nil)
++    handle("setCaption", args: [["on": true, "revealed": true, "animated": false, "text": "say\nlet a", "entities": [["type": "pre", "language": "swift", "offset": 4, "length": 5]], "emoji": ["7": "frames:k:loop"], "size": 14, "spoken": "say\nlet a"], 360])
++    expect(cap.text[1].quote.link == "pre:4" && cap.text[1].quote.header == "swift" && cap.text[1].color == "text")
++    expect(!cap.overflows)
++}
++
+ test "a revealed caption is capped at 228 pt, scrolls without toggling, and a short caption takes no taps" {
+     set(height: 500)
+-    handle("setCaption", args: [["on": true, "revealed": true, "animated": false, "overflows": true, "serial": 1, "appear": false, "textW": 336, "textH": 400, "text": [["text": "Long"]], "spoken": "Long", "headers": [["index": 0, "x": 0, "y": 0, "w": 336, "h": 20]], "more": nil], 360])
++    handle("setCaption", args: [["on": true, "revealed": true, "animated": false, "text": "We got up early in the morning and went up the hill, and from there you could see the whole city. Then we made tea by the lake. We got up early in the morning and went up the hill, and from there you could see the whole city. Then we made tea by the lake. We got up early in the morning and went up the hill, and from there you could see the whole city. Then we made tea by the lake. We got up early in the morning and went up the hill, and from there you could see the whole city. Then we made tea by the lake. We got up early in the morning and went up the hill, and from there you could see the whole city. Then we made tea by the lake. We got up early in the morning and went up the hill, and from there you could see the whole city. Then we made tea by the lake. We got up early in the morning and went up the hill, and from there you could see the whole city. Then we made tea by the lake. We got up early in the morning and went up the hill, and from there you could see the whole city. Then we made tea by the lake.", "entities": [], "emoji": ["7": "frames:k:loop"], "size": 14, "spoken": "We got up ea"], 360])
+     expect(cap.h == 228 && !element("captionMore").exists)
+     expect(!element("captionText").disabled)
+-    tap("captionCode.0")
+-    expectEvent("captionCopyCode", args: [0], count: 1)
+-    expectCall("ui.toast", count: 1)
+     scroll(100, id: "captionScroll")
+-    expect(capOffset == 100)
+     expectEvent("captionToggle", count: 0)
+-    handle("setCaption", args: [["on": true, "revealed": false, "animated": false, "overflows": false, "serial": 2, "appear": false, "textW": 100, "textH": 17, "text": [["text": "Short"]], "spoken": "Short", "headers": [], "more": nil], 360])
+-    expect(cap.h == 37 && element("captionScroll").exists)
++    handle("setCaption", args: [["on": true, "revealed": false, "animated": false, "text": "Short", "entities": [], "emoji": ["7": "frames:k:loop"], "size": 14, "spoken": "Short"], 360])
++    expect(cap.h == cap.textH + 20 && cap.lines == 1 && element("captionScroll").exists)
+     expectEvent("captionToggle", count: 0)
+ }
+ 
+ test "a code header of a story that can't be shared copies nothing and says so" {
+-    set(height: 500, protected: true)
+-    handle("setCaption", args: [["on": true, "revealed": true, "animated": false, "overflows": false, "serial": 1, "appear": false, "textW": 336, "textH": 40, "text": [["text": "let a = 1"]], "spoken": "let a = 1", "headers": [["index": 0, "x": 0, "y": 0, "w": 336, "h": 20]], "more": nil], 360])
+-    tap("captionCode.0")
++    set(protected: true)
++    handle("captionPress", args: ["pre:4"])
+     expectEvent("captionCopyCode", count: 0)
+     expectCall("ui.toast", args: ["You can't share this story"])
+     set(protected: false)
+-    tap("captionCode.0")
+-    expectEvent("captionCopyCode", args: [0], count: 1)
+-    set(protected: true)
+-    tap("captionCode.0")
+-    expectEvent("captionCopyCode", count: 1)
+-    expectCall("ui.toast", count: 3)
++    handle("captionPress", args: ["pre:4"])
++    expectEvent("captionCopyCode", args: ["pre:4"], count: 1)
++    handle("captionPress", args: ["11"])
++    expectEvent("captionLink", args: ["11"], count: 1)
++    expectCall("ui.toast", count: 2)
+ }
+ 
+ test "Story areas retain their source index and share one pixel-aligned frame with reaction playback" {
+diff --git a/packages/StoriesUI/Sources/StoriesUI/StoryChromeCaption.swift b/packages/StoriesUI/Sources/StoriesUI/StoryChromeCaption.swift
+index 27e0a60c..19414abf 100644
+--- a/packages/StoriesUI/Sources/StoriesUI/StoryChromeCaption.swift
++++ b/packages/StoriesUI/Sources/StoriesUI/StoryChromeCaption.swift
+@@ -66,34 +66,103 @@ final class StoryCaptionLinkHover {
+     }
+ }
+ 
+-final class StoryChromeCaptionState: LoomStoryCaptionState {
++struct StoryCaptionRepost {
++    let name: String
++    let channel: Bool
++    let group: Bool
++    private(set) var text: String
++    private(set) var textVisible: Bool
++
++    init(name: String, channel: Bool, group: Bool, placeholder: String, loadsText: Bool) {
++        self.name = name
++        self.channel = channel
++        self.group = group
++        text = placeholder
++        textVisible = loadsText
++    }
++
++    mutating func load(_ loaded: String?) {
++        if let loaded { text = loaded }
++        textVisible = loaded?.isEmpty == false
++    }
++
++    var record: Value {
++        .record([
++            "name": .string(name),
++            "channel": .bool(channel),
++            "group": .bool(group),
++            "text": .string(text),
++            "textVisible": .bool(textVisible)
++        ])
++    }
++}
++
++final class StoryChromeCaptionState {
+     var value: ChatTextSpans?
++    var fields: LoomRecord?
++    var emojis: [FrameSourceRegistration] = []
++    var width: CGFloat = -1
+     var interactions = TextViewInteractions()
++    var repost: StoryCaptionRepost?
+     var repostContent: StoryChromeRepostContent?
+     let repostDisposable = MetaDisposable()
+ 
+     deinit {
+         repostDisposable.dispose()
+     }
++
++    func link(_ target: String) -> Any? {
++        guard let start = Int(target), let value else { return nil }
++        if let link = value.links.first(where: { $0.range.location == start }) { return link.value }
++        return value.marks.lazy.compactMap { range, mark -> Any? in
++            guard range.location == start, case let .formattedDate(date) = mark else { return nil }
++            return date
++        }.first
++    }
++
++    func code(_ target: String) -> String? {
++        guard let value, let start = Int(target.dropFirst(4)) else { return nil }
++        return value.marks.first { range, mark in
++            guard range.location == start, case .pre = mark else { return false }
++            return true
++        }.flatMap { value.substring($0.range) }
++    }
+ }
+ 
+ extension StoryChromeView {
+     func setCaption(text: String, entities: [MessageTextEntity], revealed: Bool, animated: Bool, arguments: StoryArguments?) {
+         let state = captionState
+         let value = Self.captionValue(text: text, entities: entities, context: context, anchor: surfaceAnchor(), arguments: arguments)
+-        let content = LoomCaptionContent(value.captionSpans())
++        let shown = resolveFormattedDateEntities(text, entities: entities, normalize: { $0.sortedMarks }), content = LoomCaptionContent(value.captionSpans())
++        let still = context.isLite(.emoji) || Platform.current.accessibility.reduceMotion
++        var emojis: [FrameSourceRegistration] = [], sources: [String: Value] = [:]
++        for emoji in value.emojis where sources[String(emoji.fileId)] == nil {
++            guard let frame = EmojiFrames.register(fileId: emoji.fileId, context: context) else { continue }
++            emojis.append(frame.registration)
++            sources[String(emoji.fileId)] = .string(frame.source(.loop, still: still) + ":rate=30:tint")
++        }
+         state.value = value
+-        state.show(content, revealed: revealed, animated: animated)
++        state.emojis = emojis
++        state.fields = [
++            "on": .bool(true), "revealed": .bool(revealed), "animated": .bool(animated), "text": .string(shown.text),
++            "entities": LoomInputRichText.displayRecords(shown.entities), "emoji": .record(LoomRecord(sources)),
++            "size": .double(Double(darkAppearance.fontSize)), "spoken": .string(String.spokenLabel(content.spokenText)),
++        ]
+         state.interactions = LinkHooks.globalLinkExecutor()
+         captionArguments = arguments
++        view.nativeParagraphText = content.shaped
++        applyCaptionContentFilter()
+         layoutCaption()
+     }
+ 
+     func clearCaption() {
+         let state = captionState
+-        guard state.content != nil else { return }
++        guard state.value != nil else { return }
+         state.value = nil
+-        state.clear()
++        state.fields = nil
++        state.emojis = []
++        view.nativeParagraphText = nil
++        captionHover.move(target: nil, view: view, interactions: state.interactions, value: { _ in nil })
+         layoutCaption()
+     }
+ 
+@@ -115,51 +184,11 @@ extension StoryChromeView {
+     func layoutCaption() {
+         let state = captionState
+         state.width = bounds.width
+-        let fields: LoomRecord
+-        if let content = state.content {
+-            fields = captionFields(content, state: state)
+-        } else {
+-            fields = state.emptyFields
+-            captionText.removeAll()
+-            view.nativeParagraphText = nil
+-            captionHover.move(target: nil, view: view, interactions: state.interactions, value: { _ in nil })
+-            state.removeTargets()
+-        }
++        var fields = state.fields ?? ["on": .bool(false), "animated": .bool(false)]
++        fields["repost"] = state.repost?.record ?? .null
+         handle("setCaption", [.record(fields), .double(bounds.width)])
+     }
+ 
+-    private func captionFields(_ content: LoomCaptionContent, state: StoryChromeCaptionState) -> LoomRecord {
+-        let color = darkAppearance.colors.text
+-        let fold = LoomStoryCaptionFold(content, width: bounds.width, revealed: state.revealed) {
+-            LoomCaptionContent(LoomCaptionSpans(spans: [.init(L.storyItem.textShowMore, font: .bold(.text), color: color.cgColor)], formats: []))
+-        }
+-        var more: Value = .null
+-        if let line = fold.more {
+-            let layout = LoomCaptionSurface(content: line.content, shape: line.shape, presentation: LoomCaptionSurface.Presentation()).hosted
+-            more = fold.moreRecord(captionSpans("captionMore", text: line.content.text, layout: layout))
+-        } else {
+-            captionText.unregister("captionMore")
+-        }
+-        state.settle(fold.shape)
+-        let surface = LoomCaptionSurface(content: content, shape: fold.shape, presentation: state.paint)
+-        let layout = state.layout(content, surface: surface, tint: color.cgColor, spoilerColor: color.withAlphaComponent(1).cgColor, snap: { $0.toScreenPixel }) { value in
+-            guard let emoji = (value as? InlineStickerItem)?.customEmojiAttribute,
+-                  let frame = EmojiFrames.register(fileId: emoji.fileId, file: emoji.file, context: context) else { return nil }
+-            return (frame.source(.loop, still: context.isLite(.emoji) || Platform.current.accessibility.reduceMotion) + ":rate=30:tint", frame.registration)
+-        }
+-        view.nativeParagraphText = content.shaped
+-        applyCaptionContentFilter()
+-        return state.fields(fold, text: captionSpans("caption", text: content.text, layout: layout), more: more, spoken: String.spokenLabel(content.spokenText))
+-    }
+-
+-    private func captionSpans(_ id: String, text: String, layout: LoomHostTextLayout?) -> Value {
+-        guard let layout else {
+-            captionText.unregister(id)
+-            return .list([])
+-        }
+-        return .list([LoomHostText.span(id: id, generation: captionText.register(id, layout.withFixedColors()), text: text)])
+-    }
+-
+     private func applyCaptionContentFilter() {
+         let view = self.view, filter = presentation.hostTextContentFilter
+         guard view.theme.hostTextContentFilter?.id != filter?.id else { return }
+@@ -172,7 +201,7 @@ extension StoryChromeView {
+         case "captionLink":
+             if let target = arguments.first?.asString { openCaptionLink(target) }
+         case "captionCopyCode":
+-            if let code = arguments.first?.asInt.flatMap(state.codeText) { Platform.current.pasteboard.copy(code) }
++            if let code = arguments.first?.asString.flatMap(state.code) { Platform.current.pasteboard.copy(code) }
+         default:
+             return false
+         }
+@@ -182,25 +211,18 @@ extension StoryChromeView {
+     private func openCaptionLink(_ target: String) {
+         let state = captionState
+         let event = currentEvent
+-        let link: LoomCaptionContent.Link
+-        switch state.target(target) {
+-        case let .date(date):
++        guard let link = state.link(target) else { return }
++        if let date = link as? TextViewFormattedDateData {
+             let items = date.contextMenuItems(remind: false)
+             if !items.isEmpty, let event { LoomMenuHost.present(items, event: event, for: surfaceAnchor()) }
+             return
+-        case let .link(value): link = value
+-        case nil: return
+         }
+         if let event, event.kind == .mouseUp, let window = view.window,
+            let hit = view.nativeParagraphLink(at: view.convert(event.locationInWindow, from: nil)), hit.target == target,
+            hit.frame.width >= 1, hit.frame.height >= 1, let image = LoomModalMorph.controlImage(view, rect: hit.frame) {
+             LoomModalMorphContext.register(image: image, screenRect: window.convertToScreen(view.convert(hit.frame, to: nil)))
+         }
+-        state.interactions.processURL(link.value)
+-    }
+-
+-    func captionLinkValue(_ target: String) -> Any? {
+-        captionState.links[target]?.value
++        state.interactions.processURL(link)
+     }
+ 
+     func copyCaption(_ text: String) -> Bool {
+@@ -233,7 +255,7 @@ extension StoryChromeView {
+         guard content != state.repostContent else { return }
+         state.repostContent = content
+         state.repost = content.map {
+-            LoomStoryCaptionRepost(name: $0.name, channel: $0.channel, group: $0.group, placeholder: L.voiceOver.commonStory, loadsText: $0.storyId != nil && arguments != nil)
++            StoryCaptionRepost(name: $0.name, channel: $0.channel, group: $0.group, placeholder: L.voiceOver.commonStory, loadsText: $0.storyId != nil && arguments != nil)
+         }
+         state.repostDisposable.set(nil)
+         if let storyId = content?.storyId, let arguments {
+diff --git a/packages/StoriesUI/Sources/StoriesUI/StoryChromeView.swift b/packages/StoriesUI/Sources/StoriesUI/StoryChromeView.swift
+index f95aca64..5c570fb2 100644
+--- a/packages/StoriesUI/Sources/StoriesUI/StoryChromeView.swift
++++ b/packages/StoriesUI/Sources/StoriesUI/StoryChromeView.swift
+@@ -14,7 +14,6 @@ final class StoryChromeView {
+     let context: any AccountContextProtocol
+     let areaState = StoryChromeAreaState()
+     let captionState = StoryChromeCaptionState()
+-    let captionText: LoomHostText
+     let captionHover = StoryCaptionLinkHover()
+     weak var captionArguments: StoryArguments?
+     private var published: [String: Value] = [:]
+@@ -34,7 +33,6 @@ final class StoryChromeView {
+         let images = LoomPeerAvatars.make(account: context.account, fallback: badges, placeholderFont: { LoomFont.avatar($0.width > 20 ? 13 : 4) })
+         let hub = StoryChromeHub()
+         let libraries = LoomLibraries([])
+-        let captionText = LoomHostText(limit: 2)
+         guard let environment = InputDataUIHooks.loomEnvironment(darkAppearance),
+               let screen = LoomEmbeddedScreen(
+                 .bundled(id: "stories.viewer.chrome", bundle: .module),
+@@ -45,14 +43,12 @@ final class StoryChromeView {
+                 images: images,
+                 layers: { element in hub.hostedLayer(for: element) },
+                 prefetchImages: false,
+-                rendersInitially: false,
+-                hostTextRegistry: captionText
++                rendersInitially: false
+               ) else {
+             return nil
+         }
+         self.avatars = images
+         self.hub = hub
+-        self.captionText = captionText
+         self.context = context
+         self.screen = screen
+         screen.view.layer?.masksToBounds = false
+@@ -73,13 +69,13 @@ final class StoryChromeView {
+             magnifyTarget.deliver(event)
+             return true
+         }
+-        libraries.linkValue = { [weak self] in self?.captionLinkValue($0) }
++        libraries.linkValue = { [weak self] in self?.captionState.link($0) }
+         screen.view.textMenu = { [weak self] _, request in self?.showCaptionMenu(request) }
+         screen.view.copyAttributedText = nil
+         screen.view.copyText = { [weak self] in self?.copyCaption($0) ?? false }
+         screen.view.onHostPointerMove = { [weak self] point in
+             guard let self else { return }
+-            captionHover.move(target: point.flatMap { self.view.nativeParagraphLink(at: $0)?.target }, view: view, interactions: captionState.interactions, value: captionLinkValue)
++            captionHover.move(target: point.flatMap { self.view.nativeParagraphLink(at: $0)?.target }, view: view, interactions: captionState.interactions, value: captionState.link)
+         }
+         screen.externalScroll = { [weak self] event in
+             guard let self, captionArguments?.interaction.presentation.inTransition == true else { return false }
+@@ -114,7 +110,7 @@ final class StoryChromeView {
+                 viewport = bounds.size
+                 handle("resizeChrome", [.double(viewport.width), .double(viewport.height), .double(System.backingScale)])
+             }
+-            if captionState.content != nil, bounds.width != captionState.width {
++            if captionState.value != nil, bounds.width != captionState.width {
+                 layoutCaption()
+             }
+         }
+diff --git a/packages/StoriesUI/Sources/StoriesUI/StoryStreamMessagesRows.swift b/packages/StoriesUI/Sources/StoriesUI/StoryStreamMessagesRows.swift
+index aa05488f..14ceabcf 100644
+--- a/packages/StoriesUI/Sources/StoriesUI/StoryStreamMessagesRows.swift
++++ b/packages/StoriesUI/Sources/StoriesUI/StoryStreamMessagesRows.swift
+@@ -13,7 +13,6 @@ import ChatModeTypes
+ import ChatCore
+ import InputDataUI
+ import LoomCore
+-import LoomUI
+ 
+ private let storyStreamCrownSize: CGSize = themeImage(.iconLiveStreamTopCrown).precomposed(PlatformColor.white.withAlphaComponent(0.7)).backingSize
+ private let storyStreamLiveBadgeSize: CGSize = generateLiveStreamBadge(fontSize: 7).backingSize
+@@ -37,14 +36,10 @@ final class StoryStreamRow {
+ }
+ 
+ final class StoryStreamRowFactory {
+-    static let bodyWidth: CGFloat = 200
+-
+     private let context: any AccountContextProtocol
+-    private let registry: LoomHostText
+ 
+-    init(context: any AccountContextProtocol, registry: LoomHostText) {
++    init(context: any AccountContextProtocol) {
+         self.context = context
+-        self.registry = registry
+     }
+ 
+     private func avatar(_ message: GroupCallMessagesContext.Message) -> Value {
+@@ -71,13 +66,15 @@ final class StoryStreamRowFactory {
+         let (text, entities) = fixingUndefinedEmojies(message.text.isEmpty ? " " : message.text.fullTrimmed.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " "), entities: message.entities)
+         let value = ChatMessageEntities.caption(text, entities: entities, context: context, fontSize: 13,
+                                                 look: darkAppearance, linkColor: darkAppearance.colors.accent)
+-        let content = LoomCaptionContent(value.captionSpans())
+-
+         let title = peerName(message).prefixWithDots(20, mode: .middle)
+-        let lead = LoomCoreTextBackend.Label((position != nil ? "     " : "") + title, font: .medium(.text), color: darkAppearance.colors.text.cgColor)
+-        let cutout = CGSize(width: (lead.layout(width: .greatestFiniteMagnitude)?.size.width ?? 0) + 5, height: 20)
+-
+-        let body = StoryStreamBodyText(content: content, width: Self.bodyWidth, cutout: isAdmin ? nil : cutout, context: context)
++        let shown = resolveFormattedDateEntities(text, entities: entities), still = context.isLite(.emoji) || Platform.current.accessibility.reduceMotion
++        var registrations: [FrameSourceRegistration] = [], emoji: [String: Value] = [:]
++        for case let .CustomEmoji(_, fileId) in shown.entities.map(\.type) where emoji[String(fileId)] == nil {
++            guard let frame = EmojiFrames.register(fileId: fileId, context: context) else { continue }
++            registrations.append(frame.registration)
++            emoji[String(fileId)] = .string(frame.source(.onceEnd, still: still) + ":rate=30:tint")
++        }
++        let colors = darkAppearance.colors
+ 
+         func icon(_ id: String, _ name: String, _ size: CGSize) -> Value {
+             .record(["id": .string(id), "n": .string(name), "w": .double(size.width), "h": .double(size.height)])
+@@ -86,15 +83,10 @@ final class StoryStreamRowFactory {
+             "id": .string(rowId), "kind": "message", "blur": .bool(isAdmin), "spark": .bool(paidStars != nil),
+             "bg": .string(paidStars.map { StoryStreamHex.rgba(getStarAmountColorMapping(value: $0), alpha: preview ? 1 : 0.6) } ?? ""),
+             "av": avatar(message), "label": .string(peerName(message)), "message": .string(message.text),
+-            "title": .string(title), "ink": .string(StoryStreamHex.rgba(darkAppearance.colors.text)), "dim": .string(StoryStreamHex.rgba(darkAppearance.colors.grayText)),
++            "title": .string(title), "text": .string(shown.text), "entities": LoomInputRichText.displayRecords(shown.entities), "emoji": .record(LoomRecord(emoji)),
++            "colors": .record(["link": .string(StoryStreamHex.rgba(colors.accent)), "code": .string(StoryStreamHex.rgba(colors.monospacedCode)), "pre": .string(StoryStreamHex.rgba(colors.monospacedPre))]),
++            "ink": .string(StoryStreamHex.rgba(darkAppearance.colors.text)), "dim": .string(StoryStreamHex.rgba(darkAppearance.colors.grayText)),
+         ]
+-        if let body {
+-            let layout = body.layout
+-            let generation = registry.register(rowId, layout.withFixedColors())
+-            fields["body"] = .record(["id": "body", "s": LoomHostText.spans(id: rowId, generation: generation, text: layout.string as String),
+-                                      "ink": body.ink.map { .string(StoryStreamHex.rgba($0)) } ?? .null,
+-                                      "w": .double(layout.size.width), "h": .double(layout.size.height), "lines": .int(layout.lines.count)])
+-        }
+         if let paidStars {
+             fields["stars"] = stars(paidStars)
+             let alone = message.text.isEmpty
+@@ -108,7 +100,7 @@ final class StoryStreamRowFactory {
+             fields["crown"] = icon("crown", StoryStreamImages.crownName, storyStreamCrownSize)
+             fields["rank"] = .string(String(position))
+         }
+-        return StoryStreamRow(id: rowId, message: message, position: position, copyText: value, fields: fields, registrations: body?.registrations ?? [])
++        return StoryStreamRow(id: rowId, message: message, position: position, copyText: value, fields: fields, registrations: registrations)
+     }
+ 
+     func pinned(_ message: GroupCallMessagesContext.Message, id: String, now: Int32) -> Value? {
+@@ -124,8 +116,4 @@ final class StoryStreamRowFactory {
+             "av": avatar(message), "label": .string(title), "value": stars(amount)
+         ])
+     }
+-
+-    func release(_ row: StoryStreamRow) {
+-        registry.unregister(row.id)
+-    }
+ }
+diff --git a/packages/StoriesUI/Sources/StoriesUI/StoryStreamMessagesSession.swift b/packages/StoriesUI/Sources/StoriesUI/StoryStreamMessagesSession.swift
+index 2f911278..3c972ed9 100644
+--- a/packages/StoriesUI/Sources/StoriesUI/StoryStreamMessagesSession.swift
++++ b/packages/StoriesUI/Sources/StoriesUI/StoryStreamMessagesSession.swift
+@@ -13,7 +13,6 @@ import LoomApp
+ 
+ final class StoryStreamSession {
+     private typealias Message = GroupCallMessagesContext.Message
+-    let registry = LoomHostText(limit: .max, costLimit: .max, keepsTextForRegistration: true)
+     let images: StoryStreamImages
+     private let factory: StoryStreamRowFactory
+     private var rows: [String: StoryStreamRow] = [:]
+@@ -21,7 +20,7 @@ final class StoryStreamSession {
+ 
+     init(context: any AccountContextProtocol) {
+         images = StoryStreamImages(context: context)
+-        factory = StoryStreamRowFactory(context: context, registry: registry)
++        factory = StoryStreamRowFactory(context: context)
+     }
+ 
+     private func facts(_ messages: [Message], prefix: String) -> Value {
+@@ -56,12 +55,10 @@ final class StoryStreamSession {
+                 next[id] = existing
+                 return existing.value
+             }
+-            if let existing { factory.release(existing) }
+             let row = factory.makeRow(message, id: id, position: position)
+             next[id] = row
+             return row.value
+         }
+-        rows.values.forEach(factory.release)
+         rows = next
+ 
+         var pinned: [String: (message: Message, value: Value)] = [:]
+@@ -100,7 +97,6 @@ final class StoryStreamSession {
+ }
+ 
+ final class StoryStreamPreview: LoomScreenLibrary {
+-    private let registry = LoomHostText(limit: .max, costLimit: .max, keepsTextForRegistration: true)
+     private let context: any AccountContextProtocol, images: StoryStreamImages
+     private let factory: StoryStreamRowFactory
+     private let myPeer: EnginePeer
+@@ -114,7 +110,7 @@ final class StoryStreamPreview: LoomScreenLibrary {
+         self.text = text
+         self.entities = entities
+         images = StoryStreamImages(context: context)
+-        factory = StoryStreamRowFactory(context: context, registry: registry)
++        factory = StoryStreamRowFactory(context: context)
+         images.replace(peers: [myPeer])
+     }
+ 
+@@ -122,9 +118,6 @@ final class StoryStreamPreview: LoomScreenLibrary {
+         if let cached, cached.stars == stars {
+             return cached.row
+         }
+-        if let cached {
+-            factory.release(cached.row)
+-        }
+         let message = GroupCallMessagesContext.Message(id: .init(space: .local, id: 0), stableId: 0, isIncoming: false, author: myPeer, isFromAdmin: false, text: text, entities: entities, date: 0, lifetime: 10, paidStars: stars)
+         let row = factory.makeRow(message, id: "ssm.0", position: nil, preview: true)
+         cached = (stars, row)
+@@ -134,7 +127,7 @@ final class StoryStreamPreview: LoomScreenLibrary {
+     func bind(_ screen: inout LoomScreenConfiguration) {
+         let presentation = darkAppearance, tiers = StoryLiveStreamStarConfig.tiers + [(Int64.min, StoryLiveStreamStarConfig.fallback)]
+         screen.environment = InputDataUIHooks.loomEnvironment(presentation) ?? screen.environment
+-        (screen.images, screen.hostTextRegistry, screen.presentation) = (images.source, registry, presentation)
++        (screen.images, screen.presentation) = (images.source, presentation)
+         screen.buttonTheme = { .init(text: presentation.colors.text, background: presentation.colors.background, listBackground: presentation.colors.background) }
+         screen.state["preview"] = record(stars: Int64(screen.state["amount"]?.asInt ?? 10))
+         screen.state["perkTiers"] = .list(tiers.map { threshold, config in
+diff --git a/packages/StoriesUI/Sources/StoriesUI/StoryStreamMessagesView.swift b/packages/StoriesUI/Sources/StoriesUI/StoryStreamMessagesView.swift
+index 1de578b9..47469c15 100644
+--- a/packages/StoriesUI/Sources/StoriesUI/StoryStreamMessagesView.swift
++++ b/packages/StoriesUI/Sources/StoriesUI/StoryStreamMessagesView.swift
+@@ -8,7 +8,6 @@ import TelegramContext
+ import TelegramTheme
+ import TelegramUtils
+ import Strings
+-import InlineText
+ import InputDataUI
+ import InputTextView
+ import InputView
+@@ -36,37 +35,6 @@ func getEffectiveStarConfig(for value: Int64) -> StoryLiveStreamStarConfig {
+     StoryLiveStreamStarConfig.tiers.first { value >= $0.minimum }?.config ?? .fallback
+ }
+ 
+-struct StoryStreamBodyText {
+-    let layout: LoomHostTextLayout
+-    let registrations: [FrameSourceRegistration]
+-    let ink: PlatformColor?
+-
+-    init?(content: LoomCaptionContent, width: CGFloat, cutout: CGSize?, context: any AccountContextProtocol) {
+-        var frames: [FrameSourceRegistration] = []
+-        var ink: PlatformColor?
+-        let emojis = content.marks.compactMap { mark -> LoomCaptionBody.Emoji? in
+-            guard let emoji = (mark.value as? InlineStickerItem)?.customEmojiAttribute else { return nil }
+-            return .init(range: mark.range) { _, color in
+-                guard let frame = EmojiFrames.register(fileId: emoji.fileId, file: emoji.file, context: context) else { return nil }
+-                frames.append(frame.registration)
+-                ink = emoji.color ?? color.map { PlatformColor($0) } ?? theme.colors.text
+-                return frame.source(.onceEnd, still: context.isLite(.emoji) || Platform.current.accessibility.reduceMotion) + ":rate=30:tint"
+-            }
+-        }
+-        let text = presentation.colors.text
+-        guard let body = LoomCaptionBody(content: content, width: width, cutout: cutout,
+-                                         style: .init(font: .normal(.text), color: text.cgColor, spoilerColor: text.withAlphaComponent(1).cgColor),
+-                                         ruler: .native, emojis: emojis, chrome: { blocks, size in
+-                                             CaptionBlocksInk(blocks: blocks, size: size).map { chrome in
+-                                                 { chrome.ink.draw(in: $0, dirtyRect: $0.boundingBoxOfClipPath, flipped: true) }
+-                                             }
+-                                         }) else { return nil }
+-        layout = body.layout
+-        registrations = frames
+-        self.ink = ink
+-    }
+-}
+-
+ final class StoryStreamMessages {
+     let screen: LoomEmbeddedScreen
+     private let session: StoryStreamSession
+@@ -77,7 +45,7 @@ final class StoryStreamMessages {
+         let context = arguments.context
+         guard let environment = (context as? LoomUIContextProviding)?.loomUI else { return nil }
+         let session = StoryStreamSession(context: context)
+-        guard let screen = LoomEmbeddedScreen(.bundled(id: "stories.stream.messages", bundle: .module), environment: environment, account: context as AnyObject, frame: frame, libraries: LoomLibraries([]), images: session.images.source, hostTextRegistry: session.registry) else { return nil }
++        guard let screen = LoomEmbeddedScreen(.bundled(id: "stories.stream.messages", bundle: .module), environment: environment, account: context as AnyObject, frame: frame, libraries: LoomLibraries([]), images: session.images.source) else { return nil }
+         self.arguments = arguments
+         self.screen = screen
+         self.session = session
+diff --git a/packages/StoriesUI/Sources/StoriesUI/Strings+StoriesUI.swift b/packages/StoriesUI/Sources/StoriesUI/Strings+StoriesUI.swift
+index 27b65aa0..e869c4e3 100644
+--- a/packages/StoriesUI/Sources/StoriesUI/Strings+StoriesUI.swift
++++ b/packages/StoriesUI/Sources/StoriesUI/Strings+StoriesUI.swift
+@@ -42,10 +42,6 @@ enum L {
+         static var notConfirmed: String { Localization.translate(key: "Story.NotConfirmed", hash: 0xfa10c9c0db9466e3) }
+     }
+ 
+-    enum storyItem {
+-        static var textShowMore: String { Localization.translate(key: "StoryItem.Text.ShowMore", hash: 0x310fc9dc7e3e9d7a) }
+-    }
+-
+     enum storyMedia {
+         static var albumContextMenuAddFolder: String { Localization.translate(key: "StoryMedia.Album.ContextMenu.AddFolder", hash: 0x623de69ced687a82) }
+     }
+diff --git a/packages/StoriesUI/Tests/StoriesUITests/StoryCaptionAccessibilityTests.swift b/packages/StoriesUI/Tests/StoriesUITests/StoryCaptionAccessibilityTests.swift
+index 44ca13b0..e54cb07f 100644
+--- a/packages/StoriesUI/Tests/StoriesUITests/StoryCaptionAccessibilityTests.swift
++++ b/packages/StoriesUI/Tests/StoriesUITests/StoryCaptionAccessibilityTests.swift
+@@ -6,6 +6,7 @@ import ChatModeTypes
+ import TelegramCore
+ import InputView
+ import LoomAppKit; import Colors; import TelegramTheme
++import InputDataUI
+ import InputTextView
+ import XCTest
+ @testable import StoriesUI
+@@ -54,38 +55,21 @@ final class StoryCaptionAccessibilityTests: XCTestCase {
+     }
+ 
+     func testTheChromeCaptionPublishesItsTextAndOpensTheCurrentLinks() throws {
+-        let document = try storyDocument("stories.viewer.chrome")
+-        let registry = LoomHostText(limit: 2)
+-        let libraries = LoomLibraries([])
+-        var context = LoomUIContext(theme: .dark, localize: { localizedString($0) })
+-        context.libraries = libraries
+-        let view = LoomView(document: document, context: context, frame: NSRect(x: 0, y: 0, width: 360, height: 640), trust: .app, hostTextRegistry: registry)
++        let view = LoomView(document: try storyDocument("stories.viewer.chrome"), context: LoomUIContext(theme: .dark, localize: { localizedString($0) }),
++                            frame: NSRect(x: 0, y: 0, width: 360, height: 640), trust: .app)
+         show(view, style: .borderless)
+         var emitted: [(String, [Value])] = []
+         view.onEmit = { emitted.append(($0, $1)) }
+ 
+-        let value = try XCTUnwrap(ChatTextSpans(message: "Subscribe to Premium", entities: [
+-            .init(range: 0 ..< 9, type: .Bold), .init(range: 13 ..< 20, type: .TextUrl(url: "https://telegram.org"))
+-        ], fontSize: 13, color: .white, linkColor: .white, codeColor: .white, underlineLinks: true, link: { _, _ in "premium" }))
+-        let content = LoomCaptionContent(value.captionSpans())
+-        XCTAssertTrue(content.runs.contains { $0.underline && $0.range.location == 13 })
++        let entities: [MessageTextEntity] = [.init(range: 0 ..< 9, type: .Bold), .init(range: 13 ..< 20, type: .TextUrl(url: "https://telegram.org"))]
++        let value = try XCTUnwrap(ChatTextSpans(message: "Subscribe to Premium", entities: entities, fontSize: 13, color: .white, linkColor: .white, codeColor: .white,
++                                                underlineLinks: true, link: { _, _ in "premium" }))
+         let copy = try XCTUnwrap(value.copy(NSRange(location: 3, length: 17), trims: false, linkURL: { _ in nil }))
+         XCTAssertEqual(copy.text, "scribe to Premium")
+         XCTAssertEqual(copy.attributes, [.bold(0 ..< 6), .url(10 ..< 17, "https://telegram.org")])
+-        let shape = content.measure(width: 340, lineLimit: 2)
+-        let surface = LoomCaptionSurface(content: content, shape: shape, presentation: LoomCaptionSurface.Presentation())
+-        let hosted = try XCTUnwrap(surface.hosted)
+-        let layout = try XCTUnwrap(LoomHostTextLayout(lines: hosted.lines, origins: hosted.origins, size: hosted.size, lineHeight: hosted.lineHeight,
+-                                        string: content.shaped.string, paletteIdentity: 0, supported: true, links: content.hitLinks, fills: hosted.fills,
+-                                        spoilers: [], spoilerColor: PlatformColor.white.cgColor, emojis: [], decoration: hosted.decoration,
+-                                        inlineMediaTint: PlatformColor.white.cgColor, onSpoilerReveal: {}))
+-        libraries.linkValue = { $0 == "0" ? content.links.first?.value : nil }
+-        view.nativeParagraphText = content.shaped
+-        let span = LoomHostText.span(id: "caption", generation: registry.register("caption", layout.withPaletteIdentity(view.theme.identity)), text: content.text)
+         XCTAssertTrue(view.runtime.handle("setCaption", [.record([
+-            "on": .bool(true), "revealed": .bool(false), "animated": .bool(false), "overflows": .bool(false),
+-            "serial": .int(1), "appear": .bool(false), "textW": .double(Double(shape.size.width)), "textH": .double(Double(shape.size.height)),
+-            "text": .list([span]), "more": .null, "headers": .list([]), "spoken": .string("Subscribe to Premium"),
++            "on": .bool(true), "revealed": .bool(false), "animated": .bool(false), "text": .string("Subscribe to Premium"),
++            "entities": LoomInputRichText.displayRecords(entities), "emoji": .record([:]), "size": .double(13), "spoken": .string("Subscribe to Premium"),
+         ]), .double(360)]))
+         view.updateNow()
+ 
+@@ -94,9 +78,7 @@ final class StoryCaptionAccessibilityTests: XCTestCase {
+         let link = try XCTUnwrap(elements.first { $0.accessibilityRole() == .link })
+         XCTAssertEqual(link.accessibilityLabel(), "Premium")
+         XCTAssertTrue(link.accessibilityPerformPress())
+-        XCTAssertEqual(emitted.filter { $0.0 == "captionLink" }.map { $0.1.first?.asString }, ["0"])
+-        let text = try XCTUnwrap(view.element(id: "captionText"))
+-        XCTAssertEqual(view.rect(of: text).minX, 8)
+-        XCTAssertEqual(view.rect(of: text).width, shape.size.width + 4)
++        XCTAssertEqual(emitted.filter { $0.0 == "captionLink" }.map { $0.1.first?.asString }, ["13"])
++        XCTAssertEqual(view.rect(of: try XCTUnwrap(view.element(id: "captionText"))).minX, 8)
+     }
+ }
+diff --git a/packages/StoriesUI/Tests/StoriesUITests/StoryCaptionTests.swift b/packages/StoriesUI/Tests/StoriesUITests/StoryCaptionTests.swift
+new file mode 100644
+index 00000000..78313255
+--- /dev/null
++++ b/packages/StoriesUI/Tests/StoriesUITests/StoryCaptionTests.swift
+@@ -0,0 +1,34 @@
++import ChatModeTypes
++import InputTextView
++import LoomCore
++import TelegramCore
++import XCTest
++@testable import StoriesUI
++
++final class StoryCaptionTests: XCTestCase {
++    func testRepostShowsLoadedTextAndHidesAnEmptyOne() {
++        var repost = StoryCaptionRepost(name: "Name", channel: true, group: false, placeholder: "Story", loadsText: true)
++        XCTAssertTrue(repost.textVisible)
++        repost.load("")
++        XCTAssertFalse(repost.textVisible)
++        XCTAssertEqual(repost.text, "")
++        repost.load("text")
++        XCTAssertTrue(repost.textVisible)
++        repost.load(nil)
++        XCTAssertFalse(repost.textVisible)
++        XCTAssertEqual(repost.record, .record(["name": .string("Name"), "channel": .bool(true), "group": .bool(false), "text": .string("text"), "textVisible": .bool(false)]))
++    }
++
++    func testThePlaceThatThePageNamesOpensItsLinkAfterALongEmoji() throws {
++        let state = StoryChromeCaptionState(), text = "A 👨‍👩‍👧 x.org" as NSString
++        let emoji = text.range(of: "👨‍👩‍👧"), link = text.range(of: "x.org")
++        state.value = try XCTUnwrap(ChatTextSpans(message: text as String, entities: [
++            .init(range: emoji.location ..< NSMaxRange(emoji), type: .CustomEmoji(stickerPack: nil, fileId: 7)),
++            .init(range: link.location ..< NSMaxRange(link), type: .Url),
++        ], fontSize: 13, color: .white, linkColor: .white, codeColor: .white, emoji: .embedded([:]), link: { _, text in text }))
++        XCTAssertEqual(state.value?.string, "A 🤡 x.org")
++        XCTAssertEqual(state.link("5") as? String, "x.org")
++        XCTAssertNil(state.link("11"))
++        XCTAssertNil(state.link("pre:5"))
++    }
++}
+diff --git a/packages/StoriesUI/Tests/StoriesUITests/StoryCreationActionsTests.swift b/packages/StoriesUI/Tests/StoriesUITests/StoryCreationActionsTests.swift
+index 74e2b478..a5ac530c 100644
+--- a/packages/StoriesUI/Tests/StoriesUITests/StoryCreationActionsTests.swift
++++ b/packages/StoriesUI/Tests/StoriesUITests/StoryCreationActionsTests.swift
+@@ -160,7 +160,7 @@ final class StoryCreationActionsTests: XCTestCase {
+             XCTAssertLessThan(field.inputView.selectionColor.lightness, 0.7, palette.name)
+             XCTAssertTrue(field.theme.fontSize == 14 && field.theme.grayTextColor == PlatformColor.white.withAlphaComponent(0.72), palette.name)
+             let comment = GroupCallMessagesContext.Message(id: .init(space: .remote, id: 1), stableId: 1, isIncoming: true, author: nil, isFromAdmin: false, text: "told\nlet a", entities: entities, date: 0, lifetime: 10, paidStars: nil)
+-            for spans in [StoryChromeView.captionValue(text: comment.text, entities: entities, context: context, anchor: nil, arguments: nil), StoryStreamRowFactory(context: context, registry: LoomHostText(limit: 8)).makeRow(comment, id: "1", position: nil).copyText] {
++            for spans in [StoryChromeView.captionValue(text: comment.text, entities: entities, context: context, anchor: nil, arguments: nil), StoryStreamRowFactory(context: context).makeRow(comment, id: "1", position: nil).copyText] {
+                 let caption = LoomCaptionContent(spans.captionSpans()), inks = (caption.runs.compactMap(\.ink) + caption.blockData.map(\.colors.main)).map { PlatformColor($0) }
+                 XCTAssertTrue(inks.count > 4 && inks.allSatisfy { $0.lightness > 0.35 }, "\(palette.name) \(inks.map(\.hexString))")
+             }
