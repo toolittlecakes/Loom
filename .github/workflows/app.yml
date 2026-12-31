@@ -1,0 +1,65 @@
+name: Telegram lists
+on:
+  push:
+    branches: [ci/telegram-lists]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  rebuild:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix: {side: [base, patch]}
+    env: {DEBIAN_FRONTEND: noninteractive}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Packages
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo apt-get update -q
+          sudo apt-get install -yq ca-certificates curl git python3 clang-18 lld-18 llvm-18 cmake ninja-build meson nasm gperf make patch perl pkg-config gcc \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev \
+            libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev \
+            libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwebkit2gtk-4.1-dev zstd > /dev/null
+          rustup update stable --no-self-update
+          sudo mkdir -p /opt/swift
+          curl -sSf https://download.swift.org/swift-6.4.4-release/ubuntu2404/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-ubuntu24.04.tar.gz | sudo tar xz --strip-components=1 -C /opt/swift
+          echo /opt/swift/usr/bin >> "$GITHUB_PATH"
+      - name: The build
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          cd ~ && gh run download $(cat $GITHUB_WORKSPACE/build-id) -R $GITHUB_REPOSITORY -n work-app -D pack
+          zstd -dc pack/work-app.tar.zst | tar x && rm -r pack
+      - name: Changes
+        working-directory: /home/runner/work-app/telegram-macos
+        run: |
+          git log -1 --format='APP %H'; git -C packages/Loom log -1 --format='LOOM %H'; git status --short | head
+          [ ${{ matrix.side }} = base ] || { git apply $GITHUB_WORKSPACE/app.patch && git -C packages/Loom apply $GITHUB_WORKSPACE/loom.patch && git diff --stat; }
+      - name: Tests without and with the repair
+        working-directory: /home/runner/work-app/telegram-macos
+        run: |
+          sudo apt-get install -yq xvfb dbus-x11 mesa-vulkan-drivers > /dev/null
+          grep -n "Tests" -r tools/test-linux-packages.json | head -3 || true
+          python3 -B - <<'PY'
+          import os, pathlib, subprocess, sys
+          sys.path.insert(0, "packages/TelegramHost"); sys.argv = ["build.py"]
+          import build
+          engine = (pathlib.Path.cwd() / "../telegram-engine").resolve()
+          env = os.environ | build.variables(engine, native_library=build.engine_library(engine, 4))
+          (pathlib.Path.home() / "env.sh").write_text("".join(f"export {k}='{v}'\n" for k, v in env.items() if k not in os.environ))
+          PY
+          set +e; . ~/env.sh; export TELEGRAM_RUST_STANDALONE=1; ls rust/app/build
+          t() { xvfb-run -a -s "-screen 0 1400x900x24" dbus-run-session swift test --manifest-cache none --package-path packages/ChatUI --scratch-path ~/chatui --jobs 4 -Xswiftc -use-ld=lld -Xlinker -z -Xlinker nostart-stop-gc -Xlinker -lfreetype -Xlinker -lfontconfig "$@"; }
+          df -h / /tmp; ulimit -n; ( while sleep 20; do echo "$(date +%T) free $(df -m --output=avail / | tail -1) MB, tmp $(du -sm /tmp 2>/dev/null | cut -f1) MB, fds $(ls /proc/$(pgrep -nf ChatUITests-test-runner)/fd 2>/dev/null | wc -l), last $(grep -aoE "Test Case '[^']+' started" ~/all.log | tail -1 | cut -d. -f2)"; done > ~/room.log ) & 
+          skip=(--filter 'ChatUITests\..*(History|DrawnRow|Tier)'); for round in $(seq 1 12); do
+            t "${skip[@]}" > ~/all.log 2>&1; a=$?
+            cat ~/all.log >> ~/every.log
+            grep -q "crashed" ~/all.log || break
+            last=$(grep -oE "Test Case '[^']+' started" ~/all.log | tail -1 | cut -d"'" -f2); echo "CRASH in $last"; [ -n "$last" ] || break
+            skip+=(--skip "$last")
+          done
+          echo "ALL exit $a rounds $round"; grep -oE "Test Case '[^']+' (passed|failed)" ~/every.log | sort -u | cut -d"'" -f3 | sort | uniq -c; grep -E "^Test Case .* failed" ~/every.log | sort -u; grep -E "error:.*(\.swift|build)" ~/every.log | grep -v XCTAssert | sort -u | head -10
+          echo FAILED; grep -E "error: .* : " ~/every.log | sed 's/.*Tests\///' | sort -u | cut -c1-300 | grep -v 'Sticker admission' | head -400
+          grep -E "testRefusedOrIncomplete|testEdgeInsertion" ~/every.log | sort -u; grep -E "error:" ~/all.log | grep -v XCT | cut -c1-400 | sort -u | head -20; tail -4 ~/all.log | cut -c1-500; exit 0
