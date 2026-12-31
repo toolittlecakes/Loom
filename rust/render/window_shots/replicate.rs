@@ -38,6 +38,19 @@ fn copies_move_turn_scale_and_fade_from_the_previous_one() {
 }
 
 #[test]
+fn copies_of_a_text_turn_with_it() {
+    let words = "HStack(spacing: 4) { Text(\"first\").font(size: 12); Text(\"next\").font(size: 12) }.frame(width: 60, height: 60)";
+    let copies = open(&placed(".replicate(count: 3, rotation: 30)", words)).shot();
+    let turned = |angles: &[u32]| {
+        let views: String = angles.iter().map(|angle| format!("{words}.rotation({angle})\n")).collect();
+        open(&placed("", &format!("ZStack {{ {views} }}"))).shot()
+    };
+    let apart = copies.differs(&turned(&[0, 30, 60]));
+    assert!(apart <= 2, "{apart}");
+    assert!(copies.differs(&turned(&[0, 30])) > 100);
+}
+
+#[test]
 fn the_view_itself_is_drawn_once() {
     let plate = |marks: &str, modifier: &str| open(&placed(&format!(".background(\"card\"){modifier}"), marks)).shot();
     assert_eq!(plate(DOT, ".replicate(count: 2, x: 20)"), plate(&format!("{DOT}\n{DOT}.offset(x: 20)"), ""));
