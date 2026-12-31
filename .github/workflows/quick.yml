@@ -1,0 +1,21 @@
+name: Rust checks
+on: push
+permissions: {contents: read}
+jobs:
+  rust:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        run:
+          - "--manifest-path rust/Cargo.toml --no-fail-fast -p loom-render --test desktop_pager --test desktop_controls -- eighty strip_that strip_sent strip_reports pager_turned"
+          - "--manifest-path Devkit/gpui/Cargo.toml --features capture --lib -- window_shots::words window_shots::charts window_shots::images"
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: |
+          [ $RUNNER_OS = Linux ] && sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config mesa-vulkan-drivers libegl1 libgl1-mesa-dri > /dev/null
+          [ $RUNNER_OS = macOS ] && { xcrun -f metal || xcodebuild -downloadComponent MetalToolchain; }
+          rustup update stable --no-self-update
+          cargo test --locked ${{ matrix.run }}

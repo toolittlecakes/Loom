@@ -24,6 +24,25 @@ fn drawn(body: &str) -> [f64; 4] {
 }
 
 #[test]
+fn people_who_are_removed_one_after_another_leave_and_make_room_without_a_jump() {
+    let page = |people: &str, right_to_left: bool| {
+        let source = format!("state query = \"\"\nstate people = [{people}]\non remove() {{ people = filter(people, p => p.id != people[0].id) }}\nZStack {{ TokenField(\"To\", text: $query, tokens: people).frame(width: 200, height: 140) }}.fillWidth().fillHeight().background(\"#242424\")");
+        Shown::directed(&compiled(&source, Trust::App), [200., 140.], 2., 0., Trust::App, right_to_left)
+    };
+    let [first, second, last] = ["[\"id\": 1, \"title\": \"Alice\"]", "[\"id\": 2, \"title\": \"Bob\"]", "[\"id\": 3, \"title\": \"Christopher\"], [\"id\": 4, \"title\": \"Dora\"]"];
+    for right_to_left in [false, true] {
+        let mut shown = page(&format!("{first}, {second}, {last}"), right_to_left);
+        let rest = shown.at(1.).shot();
+        assert_eq!(shown.send("remove", &[]).shot(), rest, "{right_to_left}");
+        let leaving = shown.at(1.07).shot();
+        assert_ne!(leaving, rest, "{right_to_left}");
+        assert_eq!(shown.send("remove", &[]).shot(), leaving, "{right_to_left}");
+        assert_ne!(shown.at(1.12).shot(), leaving, "{right_to_left}");
+        assert_eq!(shown.at(3.).shot(), page(last, right_to_left).at(3.).shot(), "{right_to_left}");
+    }
+}
+
+#[test]
 fn a_text_without_width_or_height_is_not_drawn() {
     for text in [
         "Text(\"Zero\")", "Text(\"Zero\").lineLimit(1)", "Text(\"Zero\").underline().strikethrough()",
