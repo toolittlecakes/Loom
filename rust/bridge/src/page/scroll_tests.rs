@@ -402,6 +402,26 @@ fn geometry_reports_the_frame_and_how_far_a_scroll_view_has_moved() {
     assert!(view.read("g").starts_with("{contentHeight: 3000,") && view.read("g").contains("fromBottom: 300,"), "{}", view.read("g"));
 }
 
+#[test]
+fn an_appearance_reads_the_geometry_of_its_own_first_frame_and_runs_once() {
+    let mut view = Pointer::sized(r#"
+        state size = nil
+        state open = true
+        state log = []
+        VStack {
+            Rect().frame(width: 30, height: 10).geometry($size)
+            if open { Rect().frame(width: 10, height: 10).onAppear { log = log + [size?.width] }.onDisappear { log = log + ["out"] } }
+        }
+    "#, 100., 100.);
+    eprintln!("PLACE open {} {}", view.read("log"), view.read("size"));
+    for _ in 0..3 { view.step(&[], &[]); eprintln!("PLACE step {} {}", view.read("log"), view.read("size")); }
+    assert_eq!(view.read("log"), "[30]");
+    view.step(&[], &[]);
+    assert_eq!(view.read("log"), "[30]");
+    view.write(&[("open", Input::Bool(false))]);
+    assert_eq!(view.read("log"), "[30, out]");
+}
+
 type Accepts = fn(Kind, bool) -> bool;
 
 fn scan(layout: &PageLayout, taps: &[bool], e: u32, point: Point, accepts: Accepts) -> Option<(u32, Point)> {
