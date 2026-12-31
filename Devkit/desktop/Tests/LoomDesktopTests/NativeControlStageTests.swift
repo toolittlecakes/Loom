@@ -304,4 +304,33 @@ final class NativeControlStageTests: OpenStageTestCase {
         XCTAssertEqual(inside.shakes, 0)
         XCTAssertFalse(view.window?.focusTarget === inside.field)
     }
+
+    func testAHostedViewIsNotPicturedOnceItsProtectionIsAsked() throws {
+        for content in ["TextField(\"Name\", text: $name)", "Media(\"video\")"] {
+            for (own, around) in [("", ""), (".preventsCapture(secret)", ""), ("", ".preventsCapture(secret)")] {
+                let input = Input(), slot = LoomHostView(frame: .zero), note = "\(content)\(own) in a view\(around)"
+                slot.backgroundColor = .black
+                let context = LoomUIContext(theme: .light, localize: { $0 }, nativeControls: [.textField], makeNativeControl: { element, _ -> LoomNativeControl? in
+                    if element.kind == .textField { return input }
+                    return LoomViewSlot(slot)
+                })
+                let (view, _) = try show("""
+                state secret = false
+                state name = "Hosted"
+                ZStack { \(content).frame(width: 200, height: 40)\(own).id("name") }\(around)
+                """, context)
+                draw()
+                let hosted = content.hasPrefix("Media") ? slot : input.field
+                let anchor = try XCTUnwrap(InteractionContentAnchor(region: { .init(view: hosted, rect: hosted.bounds) }).resolve())
+                XCTAssertNotNil(anchor.transitionImage(), note)
+                view.set("secret", .bool(true))
+                let isMounted = hosted.superview === view, isPictured = anchor.transitionImage() != nil
+                XCTAssertTrue(isMounted, note)
+                XCTAssertEqual(isPictured, own + around == "", note)
+                print("PLACE \(note): \(isMounted) \(isPictured) after \(hosted.superview === view)")
+                draw()
+                XCTAssertEqual(hosted.superview === view, own + around == "", note)
+            }
+        }
+    }
 }
