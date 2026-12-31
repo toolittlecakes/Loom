@@ -1324,7 +1324,7 @@ pub(crate) mod tests {
 
     fn opening_flags(flags: i64) -> Vec<u8> { opening_mode(flags, false) }
 
-    fn opening_mode(flags: i64, deferred: bool) -> Vec<u8> {
+    pub(crate) fn opening_mode(flags: i64, deferred: bool) -> Vec<u8> {
         let mut w = Writer(b"LPI1".to_vec());
         w.byte(6).unwrap();
         w.count(if deferred { 6 } else { 5 }).unwrap();
