@@ -275,16 +275,15 @@ fn ancestry_within(page: &Snapshot<'_, '_>, at: usize, controls: bool, presented
 
 fn motion(page: &mut Page<'_>, found: &Ancestry) -> Option<Affine> {
     let [mut rest, mut shown] = [Affine::scaled(1., 1.); 2];
-    let is_scaled = found.media_scale.is_some();
-    for &at in if is_scaled { &found.ancestors } else { &found.tracks } {
-        let frame = if is_scaled { page.unposed_frame(at) } else { page.resting_frame_in(at, None) }.ok()?;
+    for &at in &found.ancestors {
+        let frame = page.unposed_frame(at).ok()?;
         let layout = page.snapshot().ok()?.layout;
         let element = layout.element(at as usize)?;
-        let still = layout.turn_of(element, frame).filter(|_| is_scaled);
+        let still = layout.turn_of(element, frame);
         if let Some(still) = still { rest = rest.then(still); }
         if let Some(current) = layout.moving_transform(element, frame).or(still) { shown = shown.then(current); }
     }
-    Some(if is_scaled { rest.inverse().map_or(Affine::scaled(0., 0.), |back| back.then(shown)) } else { shown })
+    Some(rest.inverse().map_or(Affine::scaled(0., 0.), |back| back.then(shown)))
 }
 
 fn drawable(pose: Matrix, [x, y]: [f64; 2]) -> Matrix {
@@ -2521,17 +2520,18 @@ fn hosted_media_follows_the_matrix_keyframes_of_its_own_and_of_its_ancestors() {
 fn a_hosted_view_rides_the_keyframes_around_it_like_a_drawn_one() {
     use super::motion_tests::{change, test_page};
     for direction in ["leftToRight", "rightToLeft"] {
-        for keys in [
-            "x: on ? [20, 0] : [], y: on ? [-50, 0] : []",
-            "scale: on ? [0.5, 1] : []",
-            "y: on ? [-50, 0] : [], delay: 0.25",
+        for (own, keys) in [
+            ("", "x: on ? [20, 0] : [], y: on ? [-50, 0] : []"),
+            ("", "scale: on ? [0.5, 1] : []"),
+            ("", "y: on ? [-50, 0] : [], delay: 0.25"),
+            (".offset(x: 6)", "x: on ? [0, 6] : []"),
         ] {
             let id = test_page(&format!(r#"state on = false
                 ZStack(alignment: .topLeading) {{
                     ZStack(alignment: .topLeading) {{
                         Rect().fill("blue").frame(width: 80, height: 40).margin(leading: 10, top: 10).id("twin")
                         Media("probe").frame(width: 80, height: 40).margin(leading: 10, top: 10)
-                    }}.frame(width: 200, height: 100).keyframes({keys}, duration: 1, curve: "linear").margin(leading: 20, top: 100)
+                    }}.frame(width: 200, height: 100){own}.keyframes({keys}, duration: 1, curve: "linear").margin(leading: 20, top: 100)
                 }}.frame(width: 300, height: 300).keyframes(scale: on ? [0.5, 1] : [], duration: 2, curve: "linear").layoutDirection(.{direction})"#));
             change(id, 0.5, false);
             let still = slot_probe_corners(id).0;
@@ -2546,6 +2546,45 @@ fn a_hosted_view_rides_the_keyframes_around_it_like_a_drawn_one() {
             assert!(crate::free(id));
         }
     }
+}
+
+#[test]
+fn a_hosted_view_repeats_its_own_keyframes_like_a_drawn_one() {
+    use super::motion_tests::{change, test_page};
+    let keys = r#".keyframes(y: on ? [0, 10] : [], opacity: on ? [1, 0.5] : [], duration: 1, repeat: 1000, autoreverse: true, curve: "linear")"#;
+    let id = test_page(&format!(r#"state on = false
+        ZStack(alignment: .topLeading) {{
+            Rect().fill("blue").frame(width: 80, height: 40){keys}.margin(leading: 30, top: 110).id("twin")
+            Media("probe").frame(width: 80, height: 40){keys}.margin(leading: 30, top: 110)
+        }}.frame(width: 300, height: 300)"#));
+    change(id, 0.5, false);
+    for (time, down) in [(1., 0.), (1.5, 5.), (2.25, 7.5), (3.25, 2.5), (601.5, 5.)] {
+        change(id, time, true);
+        let shown = slot_probe_corners(id).0;
+        assert_corners_near(shown, drawn_twin_corners(id), &format!("{time}"));
+        assert!((shown[0][1] - 110. - down).abs() < 1e-6, "{time}: {shown:?}");
+        let packet = super::queries::query(id, &[Input::Text("mediaSlots")]).unwrap();
+        assert_eq!((packet[65] & 252, &packet[66..74]), (4, &[0; 8][..]), "{time}");
+        let [around, still, own] = [57, 106, 114].map(|at| f64::from_le_bytes(packet[at..at + 8].try_into().unwrap()));
+        assert!(around == 1. && still == 1. && (own - (1. - down / 20.)).abs() < 1e-6, "{time}: {around} {still} {own}");
+    }
+    assert!(crate::free(id));
+}
+
+#[test]
+fn the_keyframes_around_a_hosted_view_begin_with_the_first_step_of_the_page() {
+    use super::{Output, motion_tests::test_document, step};
+    let document = test_document(r#"ZStack(alignment: .topLeading) {
+        ZStack(alignment: .topLeading) { Media("probe").frame(width: 80, height: 40) }.keyframes(y: [-50, 0], duration: 1, curve: "linear").margin(leading: 20, top: 100)
+    }.frame(width: 300, height: 300)"#);
+    let id = super::host::tests::deferred_document(&document, 1);
+    for (time, top) in [(5f64, 50.), (5.5, 75.), (6.1, 100.)] {
+        let at = [b"LPI0".as_slice(), &time.to_le_bytes()].concat();
+        assert_eq!(step(id, Some(&at), Output::Advance).state, crate::DONE);
+        let shown = played_corners(id, "mediaUpdates", true)[0][1];
+        assert!((shown - top).abs() < 1e-6, "{time}: {shown}");
+    }
+    assert!(crate::free(id));
 }
 
 #[test]
