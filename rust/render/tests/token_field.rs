@@ -334,8 +334,5 @@ TokenField("To", text: $text, tokens: people).id("people").frame(width: 200, hei
         assert!(rest.iter().all(|chip| chip.pose.is_none()), "{right_to_left}");
         second
     });
-    for (left, right) in shown[0].iter().zip(&shown[1]) {
-        assert_eq!(right.0, left.0);
-        assert!((right.2.x + right.2.width + left.2.x - 200.).abs() < 1e-6 && right.2.y == left.2.y, "{left:?} {right:?}");
-    }
+    assert_eq!(shown[0], shown[1]);
 }
