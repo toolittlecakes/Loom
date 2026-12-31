@@ -628,6 +628,25 @@ final class DocumentMenuRowsTests: DocumentMenuCase {
         XCTAssertEqual(delivered(), ["more root"])
     }
 
+    func testASubmenuStandsWhereItsCutRowComesToRest() throws {
+        for shift in [0, -10, -20] as [Float] {
+            size = CGSize(width: 900, height: 300)
+            try open("""
+            on picked(id) { emit("pick", id) }
+            Rect().fillWidth().fillHeight().onMenu { ui.menu("picked", map(range(40), i => ["title": "Row " + str(i), "id": i, "items": ["Inner"]]), "", [:]) }
+            """, showingMenu: true)
+            let whole = try box(), inside = CGPoint(x: whole.midX, y: whole.midY)
+            if shift != 0 { scroll(Float(inside.x), Float(inside.y), 0, shift - 56, true); draw() }
+            let row = try XCTUnwrap((0..<40).first { row in (try? place(0, "menu.\(row)")).map { $0.maxY > whole.minY + 12 } == true })
+            let cut = try place(0, "menu.\(row)")
+            move(to: CGPoint(x: cut.midX, y: max(cut.minY, whole.minY) + 6 > cut.maxY - 1 ? cut.maxY - 1 : max(cut.minY, whole.minY) + 6))
+            rest(0.4)
+            print("PLACE \(shift) row \(row) menu \(whole) cut \(cut) levels \(levels.count) selected \(selected())")
+            for _ in 0..<3 { draw(after: 0.4) }
+            print("PLACE \(shift) rest \(try place(0, "menu.\(row)")) submenu \((try? box(1)) as Any) inner \((try? place(1, "menu.0")) as Any)")
+        }
+    }
+
     func testTitlesDetailsBadgesAndSpans() throws {
         let long = "This is a deliberately long menu item title that exceeds thirty characters"
         try open(page("[[\"title\": \"\(long)\", \"id\": \"a\"]]"), showingMenu: true)
