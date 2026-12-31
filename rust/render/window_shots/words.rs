@@ -24,6 +24,45 @@ fn drawn(body: &str) -> [f64; 4] {
 }
 
 #[test]
+fn spans_of_several_styles_are_drawn_like_lines_of_their_own() {
+    let first = "Span(\"Loom \").bold().color(\"#cc0000\"); Span(\"Привет\").font(size: 18)";
+    let last = "Span(\"mixed words\").italic().color(\"#808080\")";
+    let together = shot(&format!("Text {{ {first}; Span(\"\\n\"); {last} }}.lineLimit(3)"));
+    assert_eq!(together, shot(&format!("VStack(alignment: .leading, spacing: 0) {{ Text {{ {first} }} Text {{ {last} }} }}")));
+    for plain in [first.replace(".bold()", ""), first.replace(".font(size: 18)", ""), first.replace(".color(\"#cc0000\")", "")] {
+        assert_ne!(together, shot(&format!("Text {{ {plain}; Span(\"\\n\"); {last} }}.lineLimit(3)")), "{plain}");
+    }
+    assert_ne!(together, shot(&format!("Text {{ {first}; Span(\"\\n\"); {} }}.lineLimit(3)", last.replace(".italic()", ""))));
+}
+
+#[test]
+fn people_who_are_removed_one_after_another_leave_and_make_room_without_a_jump() {
+    let page = |people: &str, right_to_left: bool| {
+        let source = format!("state query = \"\"\nstate people = [{people}]\non remove() {{ people = filter(people, p => p.id != people[0].id) }}\nZStack {{ TokenField(\"To\", text: $query, tokens: people).frame(width: 200, height: 140) }}.fillWidth().fillHeight().background(\"#242424\")");
+        let mut shown = Shown::directed(&compiled(&source, Trust::App), [200., 140.], 2., 0., Trust::App, right_to_left);
+        shown.page.set_scene_only(false);
+        shown.at(0.);
+        shown
+    };
+    let [first, second, last] = ["[\"id\": 1, \"title\": \"Alice\"]", "[\"id\": 2, \"title\": \"Bob\"]", "[\"id\": 3, \"title\": \"Christopher\"], [\"id\": 4, \"title\": \"Dora\"]"];
+    for right_to_left in [false, true] {
+        let mut shown = page(&format!("{first}, {second}, {last}"), right_to_left);
+    let box_of = |a: &Shot, b: &Shot| {
+        let spots: Vec<_> = a.picture.enumerate_pixels().zip(b.picture.pixels()).filter(|((.., p), q)| p != q).map(|((x, y, _), _)| (x, y)).collect();
+        (a.differs(b), spots.len(), spots.iter().map(|s| s.0).min(), spots.iter().map(|s| s.0).max(), spots.iter().map(|s| s.1).min(), spots.iter().map(|s| s.1).max())
+    };
+        let mut all = vec![shown.at(1.).shot()];
+        all.push(shown.send("remove", &[]).shot());
+        all.push(shown.at(1.07).shot());
+        all.push(shown.send("remove", &[]).shot());
+        all.push(shown.at(1.12).shot());
+        all.push(shown.at(3.).shot());
+        let end = page(last, right_to_left).at(3.).shot();
+        panic!("{:?} end {:?}", all.windows(2).map(|w| box_of(&w[0], &w[1])).collect::<Vec<_>>(), box_of(&all[5], &end));
+    }
+}
+
+#[test]
 fn a_text_without_width_or_height_is_not_drawn() {
     for text in [
         "Text(\"Zero\")", "Text(\"Zero\").lineLimit(1)", "Text(\"Zero\").underline().strikethrough()",

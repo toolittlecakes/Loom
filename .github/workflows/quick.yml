@@ -1,0 +1,20 @@
+name: Rust checks
+on: push
+permissions: {contents: read}
+jobs:
+  rust:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        run:
+          - "--manifest-path Devkit/gpui/Cargo.toml --features capture --lib -- a_text_that_comes_back people_who_are"
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: |
+          [ $RUNNER_OS = Linux ] && sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config mesa-vulkan-drivers libegl1 libgl1-mesa-dri > /dev/null
+          [ $RUNNER_OS = macOS ] && { xcrun -f metal || xcodebuild -downloadComponent MetalToolchain; }
+          rustup update stable --no-self-update
+          cargo test --locked ${{ matrix.run }}
