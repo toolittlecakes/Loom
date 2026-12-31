@@ -1,0 +1,22 @@
+name: Lists cost
+on: push
+permissions: {contents: read}
+jobs:
+  cost:
+    runs-on: ${{ matrix.os }}
+    strategy: {fail-fast: false, matrix: {os: [macos-latest, ubuntu-24.04]}}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - if: runner.os == 'macOS'
+        run: sudo xcode-select --switch $(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+      - if: runner.os == 'Linux'
+        run: |
+          sudo mkdir -p /opt/swift; curl -sSf https://download.swift.org/swift-6.4.4-release/ubuntu2404/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-ubuntu24.04.tar.gz | sudo tar xz --strip-components=1 -C /opt/swift; echo /opt/swift/usr/bin >> "$GITHUB_PATH"
+      - run: |
+          set +e; rustup update stable --no-self-update; bash Scripts/build-rust.sh > ~/rust.log 2>&1 || tail -30 ~/rust.log
+          for d in Tests/*/; do d=${d%/}; [ $d = Tests/Fixtures ] && continue; find $d -name '*.swift' ! -name FixedMeasurer.swift -delete; [ $d = Tests/LoomTests ] || echo 'import XCTest' > $d/Empty.swift; done
+          cp Sources/LoomCore/ListTable.swift ~/patch.swift; git show $(cat ci-lists/base):Sources/LoomCore/ListTable.swift > ~/base.swift
+          t() { swift test -c release -Xswiftc -enable-testing -Xswiftc -DDEBUG --filter ListCostTests "$@"; }
+          for side in base patch; do rm -rf ~/$side; cp -R . ~/$side; cp ~/$side.swift ~/$side/Sources/LoomCore/ListTable.swift; cp ci-lists/Cost.$side.swift ~/$side/Tests/LoomTests/ListCostTests.swift; done
+          for round in 1 2 3 4; do for side in base patch; do (cd ~/$side && t > ~/$side.log 2>&1; s=$?; grep -E "COST|error:" ~/$side.log | sed "s/^/$round /"; [ $s = 0 ] || tail -20 ~/$side.log); done; done
