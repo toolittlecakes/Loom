@@ -829,6 +829,27 @@ final class LayerStageTests: LayerWindowTestCase {
         XCTAssertNotNil(page.layer(of: second))
     }
 
+    func testProbeFadePixels() throws {
+        hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
+        for count in [1, 2, 3, 4, 6, 9, 14] {
+            let fade = ".opacity(shown).animation(duration: 0.4, curve: \"linear\")", views = (0..<2).map { _ in ground(.zero, .black) }
+            let page = LoomView(document: try LoomCompiler.compile("""
+            meta background = "#ffffff"
+            state shown = 1
+            ZStack(alignment: .topLeading) {
+                Media("own").frame(width: 60, height: 60)\(fade)
+                ZStack { Media("outer").frame(width: 60, height: 60) }\(fade).margin(leading: 100)
+                Rect().fill("#000000").frame(width: 60, height: 60)\(fade).margin(leading: 200)
+            }.fillWidth().fillHeight()
+            """), frame: CGRect(origin: .zero, size: size), media: { element, _ in LoomHostedControl(views[element.style.image == "own" ? 0 : 1], opacity: true) }, trust: .app)
+            try show(page)
+            page.set("shown", .double(0))
+            page.updateNow()
+            let shown = try colors([(30, 30), (130, 30), (230, 30), (330, 30)]) { _ in stageFrames(self.size, count, step: 0.05) }
+            print("PLACE pixels \(count) \(shown) alpha \(views.map(\.shownOpacity))")
+        }
+    }
+
     func testAPageShowsEveryNewPictureOfALayerThatComesAndGoes() throws {
         hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
         let (red, blue) = try (tile([0, 0, 255, 255]), tile())
