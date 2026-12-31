@@ -17,7 +17,7 @@ final class RestLiveTests: OpenStageTestCase {
     }
 
     private var made: [String: Player] = [:]
-    private var window: LoomViewWindow!
+    private var shown: LoomViewWindow!
 
     override func setUp() {
         super.setUp()
@@ -26,15 +26,15 @@ final class RestLiveTests: OpenStageTestCase {
     }
 
     private func show(_ source: String) throws -> LoomView {
-        window = LoomViewWindow(size: CGSize(width: 400, height: 400))
-        window.isKeyWindow = true
+        shown = LoomViewWindow(size: CGSize(width: 400, height: 400))
+        shown.isKeyWindow = true
         let view = LoomView(document: try LoomCompiler.compile(source), frame: CGRect(x: 0, y: 0, width: 300, height: 200), media: { [unowned self] element, _ in
             let player = Player()
             made[element.style.image] = player
             return player
         }, trust: .app)
-        window.root.addSubview(view)
-        stage = try DesktopStage(window, title: "Loom")
+        shown.root.addSubview(view)
+        stage = try DesktopStage(shown, title: "Loom")
         stage.show()
         stage.arrange(in: CGSize(width: 400, height: 400), scale: 1, time: 0)
         view.updateNow()
@@ -46,7 +46,7 @@ final class RestLiveTests: OpenStageTestCase {
 
     private func overlay(_ frame: CGRect) -> LoomPresentationHost {
         let host = LoomPresentationHost(frame: frame)
-        window.root.addSubview(host)
+        shown.root.addSubview(host)
         return host
     }
 
@@ -82,10 +82,10 @@ final class RestLiveTests: OpenStageTestCase {
         view.setPresentationHosts([(try XCTUnwrap(view.element(id: "row")), host)])
         draw()
         print("PLACE player presented \(player.changes) in host \(player.field.superview === host)")
-        window.isKeyWindow = false
+        shown.isKeyWindow = false
         draw()
         print("PLACE player other window \(player.changes)")
-        window.isKeyWindow = true
+        shown.isKeyWindow = true
         host.isHidden = true
         view.updateNow()
         draw()
