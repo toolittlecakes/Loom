@@ -402,6 +402,35 @@ fn geometry_reports_the_frame_and_how_far_a_scroll_view_has_moved() {
     assert!(view.read("g").starts_with("{contentHeight: 3000,") && view.read("g").contains("fromBottom: 300,"), "{}", view.read("g"));
 }
 
+#[test]
+fn place_appearances() {
+    for (name, geometry, body) in [
+        ("plain", "", "log = log + [1]"),
+        ("geometry", ".geometry($size)", "log = log + [1]"),
+        ("null", "", "log = log + [size?.width]"),
+        ("both", ".geometry($size)", "log = log + [size?.width]"),
+        ("whole", ".geometry($size)", "log = log + [size]"),
+        ("set", ".geometry($size)", "log = [size?.width]"),
+        ("whatever", ".geometry($size)", "log = log + [size == nil]"),
+    ] {
+        for (kind, open, close) in [("if", "if open {", "}"), ("bare", "", "")] {
+            let mut view = Pointer::sized(&format!(r#"
+                state size = nil
+                state open = true
+                state log = []
+                VStack {{
+                    Rect().frame(width: 30, height: 10){geometry}
+                    {open} Rect().frame(width: 10, height: 10).onAppear {{ {body} }} {close}
+                }}
+            "#), 100., 100.);
+            let first = view.read("log");
+            view.step(&[], &[]);
+            eprintln!("PLACE {name} {kind}: {first} then {}", view.read("log"));
+        }
+    }
+    panic!("PLACE end");
+}
+
 type Accepts = fn(Kind, bool) -> bool;
 
 fn scan(layout: &PageLayout, taps: &[bool], e: u32, point: Point, accepts: Accepts) -> Option<(u32, Point)> {
