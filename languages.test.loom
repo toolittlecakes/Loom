@@ -1,0 +1,75 @@
+test "every sentence of part 0 keeps its letters" {
+    handle("check0")
+    expect(wrong == [])
+}
+
+test "every sentence of part 1 keeps its letters" {
+    handle("check1")
+    expect(wrong == [])
+}
+
+test "every sentence of part 2 keeps its letters" {
+    handle("check2")
+    expect(wrong == [])
+}
+
+test "every sentence of part 3 keeps its letters" {
+    handle("check3")
+    expect(wrong == [])
+}
+
+test "every sentence of part 4 keeps its letters" {
+    handle("check4")
+    expect(wrong == [])
+}
+
+test "every sentence of part 5 keeps its letters" {
+    handle("check5")
+    expect(wrong == [])
+}
+
+test "every sentence of part 6 keeps its letters" {
+    handle("check6")
+    expect(wrong == [])
+}
+
+test "every sentence of part 7 keeps its letters" {
+    handle("check7")
+    expect(wrong == [])
+}
+
+test "every sentence of part 8 keeps its letters" {
+    handle("check8")
+    expect(wrong == [])
+}
+
+test "every sentence of part 9 keeps its letters" {
+    handle("check9")
+    expect(wrong == [])
+}
+
+test "every sentence of part 10 keeps its letters" {
+    handle("check10")
+    expect(wrong == [])
+}
+
+test "every sentence of part 11 keeps its letters" {
+    handle("check11")
+    expect(wrong == [])
+}
+
+test "every sentence of part 12 keeps its letters" {
+    handle("check12")
+    expect(wrong == [])
+}
+
+test "every sentence of part 13 keeps its letters" {
+    handle("check13")
+    expect(wrong == [])
+}
+
+test "every sentence of part 14 keeps its letters" {
+    handle("check14")
+    expect(wrong == [])
+}
+
