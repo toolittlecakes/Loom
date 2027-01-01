@@ -1,0 +1,83 @@
+name: Telegram list build
+on:
+  push:
+    branches: [ci/telegram-both-build]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: telegram-both-build
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix: {part: [after]}
+    env:
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: url.https://github.com/.insteadOf
+      GIT_CONFIG_VALUE_0: "git@github.com:"
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - uses: actions/checkout@v4
+      - name: Room on the disk
+        run: |
+          df -h / /mnt || true
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell /usr/local/share/chromium
+          sudo docker image prune -af > /dev/null || true
+          df -h /; free -g; nproc
+      - name: Packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq ca-certificates curl git python3 clang-18 lld-18 llvm-18 cmake ninja-build meson nasm gperf make patch perl pkg-config gcc \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev \
+            libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev \
+            libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwebkit2gtk-4.1-dev \
+            fonts-dejavu-core fonts-noto-core libxtst6 mesa-vulkan-drivers xvfb xdotool imagemagick dbus-x11 openbox zstd > /dev/null
+          rustup update stable --no-self-update
+          sudo mkdir -p /opt/swift
+          curl -sSf https://download.swift.org/swift-6.4.4-release/ubuntu2404/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-ubuntu24.04.tar.gz | sudo tar xz --strip-components=1 -C /opt/swift
+          echo /opt/swift/usr/bin >> "$GITHUB_PATH"
+          /opt/swift/usr/bin/swift --version
+      - name: The build
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          cd ~; for i in 1 2 3; do rm -rf pack; timeout 600 gh run download 53121208515 -R $GITHUB_REPOSITORY -n work-app-after -D pack && break; echo "DOWNLOAD again $i"; done; ls -la pack
+          zstd -dc pack/work-app.tar.zst | tar x && rm -r pack
+      - name: Look before
+        run: |
+          mkdir -p ~/shots
+          xvfb-run -a -s "-screen 0 1400x900x24" dbus-run-session python3 $GITHUB_WORKSPACE/look.py service
+          xvfb-run -a -s "-screen 0 1400x900x24" dbus-run-session python3 $GITHUB_WORKSPACE/look.py payments
+          mkdir -p ~/all && mv ~/shots ~/all/before
+      - name: Changes
+        working-directory: /home/runner/work-app/telegram-macos
+        run: |
+          git apply $GITHUB_WORKSPACE/list-both.patch && git diff --stat
+      - name: App
+        working-directory: /home/runner/work-app/telegram-macos
+        run: |
+          set -o pipefail
+          time python3 -B packages/TelegramHost/build.py --engine ../telegram-engine 2>&1 | tee ~/build.log | grep -E "error|warning: unre|^Build|^\[.*00/|Compiling|Finished|missing|Install" | awk 'NR%25==1 || /error|Finished|^Build|missing|Install/'
+      - name: How big
+        if: always()
+        run: |
+          tail -60 ~/build.log || true
+          df -h /; du -sh ~/work-app/* ~/work-app/telegram-macos/packages/TelegramHost/.build || true
+      - name: Look
+        run: |
+          mkdir -p ~/shots
+          xvfb-run -a -s "-screen 0 1400x900x24" dbus-run-session python3 $GITHUB_WORKSPACE/look.py service
+          xvfb-run -a -s "-screen 0 1400x900x24" dbus-run-session python3 $GITHUB_WORKSPACE/look.py payments
+          mv ~/shots ~/all/after
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: look-${{ matrix.part }}
+          path: |
+            ~/all
+            ~/build.log
+          retention-days: 5
+          if-no-files-found: ignore
