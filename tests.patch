@@ -1,0 +1,696 @@
+diff --git a/packages/ChatModeTypes/Sources/ChatModeTypes/Loom/chat.service.presentation.loom b/packages/ChatModeTypes/Sources/ChatModeTypes/Loom/chat.service.presentation.loom
+index 7493de61..ac8ff5de 100644
+--- a/packages/ChatModeTypes/Sources/ChatModeTypes/Loom/chat.service.presentation.loom
++++ b/packages/ChatModeTypes/Sources/ChatModeTypes/Loom/chat.service.presentation.loom
+@@ -6,6 +6,12 @@ import markdown from "telegram:markdown"
+ 
+ state output = nil
+ 
++let author = "[{{0}}](author)"
++
++func said(text, values) = text == nil ? nil : markdown.filled(text, values, ["bold": ["bold": true], "link": [:]])
++
++func people(names) = join(map(names, (_, i) => "[{{\(i + 1)}}](\(i))"), ", ")
++
+ func durationLabel(seconds) = countdown.setting(seconds)
+ 
+ func timerText(f) {
+@@ -36,13 +42,13 @@ func themeText(f) =
+     : f.emoji == "" ? l10n("Chat.Service.DisabledTheme", f.author) : l10n("Chat.Service.UpdateTheme", f.author, f.emoji)
+ 
+ on groupCreated(f) {
+-    output = ["text": f.channel ? l10n("ChatService.ChannelCreated") : l10n("Chat.Service.Group.Created1", f.author, f.title), "linkAuthor": !f.channel]
++    output = said(f.channel ? l10n("ChatService.ChannelCreated") : l10n("Chat.Service.Group.Created1", author, "{{1}}"), [f.author, f.title])
+ }
+ 
+-on photo(f) { output = photoText(f) }
++on photo(f) { output = said(photoText([...f, "author": author]), [f.author]) }
+ 
+ on title(f) {
+-    output = f.channel ? l10n("Chat.Service.Channel.UpdatedTitle", f.title) : l10n("Chat.Service.Group.UpdatedTitle1", f.author, f.title)
++    output = said(f.channel ? l10n("Chat.Service.Channel.UpdatedTitle", "{{1}}") : l10n("Chat.Service.Group.UpdatedTitle1", author, "{{1}}"), [f.author, f.title])
+ }
+ 
+ on customText(f) { output = contains(f.text, "post_suggest") }
+@@ -50,28 +56,27 @@ on customText(f) { output = contains(f.text, "post_suggest") }
+ on pinned(f) {
+     let raw = f.restricted ?? replace(f.text, "\n", " ")
+     let snippet = count(raw) > 30 ? substring(raw, 0, 27) + "..." : raw
+-    let text = trim(raw) == "" ? f.author + " " + l10n("Chat.Service.PinnedMessage") : l10n("Chat.Service.Group.UpdatedPinnedMessage1", f.author, snippet)
+-    output = ["text": text, "snippet": snippet]
++    let text = trim(raw) == "" ? author + " " + l10n("Chat.Service.PinnedMessage") : l10n("Chat.Service.Group.UpdatedPinnedMessage1", author, "[{{1}}](message)")
++    output = said(text, [f.author, snippet])
+ }
+ 
+-on migrated() { output = l10n("Chat.Service.Group.MigratedToSupergroup") }
++on migrated() { output = said(l10n("Chat.Service.Group.MigratedToSupergroup"), []) }
+ 
+-on timer(f) {
+-    let text = timerText(f)
+-    output = text == nil ? nil : ["text": text, "linkAuthor": !f.byAccount]
+-}
++on timer(f) { output = said(timerText([...f, "author": author]), [f.author]) }
+ 
+-on screenshot(f) { output = l10n("Chat.Service.Group.TookScreenshot", f.author) }
++on screenshot(f) { output = said(l10n("Chat.Service.Group.TookScreenshot", author), [f.author]) }
+ 
+ on proximity(f) {
+-    output = f.fromAccount ? l10n("Notification.ProximityYouReached_1", f.distance, f.to)
+-        : f.toAccount ? l10n("Notification.ProximityReachedYou_1", f.from, f.distance)
+-        : l10n("Notification.ProximityReached_1", f.from, f.distance, f.to)
++    let from = "[{{0}}](0)"
++    let to = "[{{1}}](1)"
++    output = said(f.fromAccount ? l10n("Notification.ProximityYouReached_1", "{{2}}", to)
++        : f.toAccount ? l10n("Notification.ProximityReachedYou_1", from, "{{2}}")
++        : l10n("Notification.ProximityReached_1", from, "{{2}}", to), [f.from, f.to, f.distance])
+ }
+ 
+ on giftTheme(f) {
+     let title = "\(f.title) #\(f.number)"
+-    output = f.incoming ? l10n("Chat.Theme.OtherSet", f.author, title) : l10n("Chat.Theme.SelfSet", title)
++    output = said(f.incoming ? l10n("Chat.Theme.OtherSet", author, "{{1}}") : l10n("Chat.Theme.SelfSet", "{{1}}"), [f.author, title])
+ }
+ 
+ func giftSender(f) = f.sender != nil ? l10n("Chat.Service.StarGift.From", f.sender)
+@@ -116,20 +121,20 @@ on uniqueGiftCard(f) {
+ }
+ 
+ on theme(f) {
+-    output = ["text": themeText(f), "linkEmoji": f.emoji != ""]
++    output = said(themeText([...f, "author": author, "emoji": f.emoji == "" ? "" : "[{{1}}](emoji)"]), [f.author, f.emoji])
+ }
+ 
+ on suggestedPhoto(f) {
+-    output = f.hasImage
+-        ? f.byAccount ? l10n("Chat.Service.SuggestPhoto.Info.You", f.peer) : l10n("Chat.Service.SuggestPhoto.Info", f.author)
+-        : f.byAccount ? l10n("Chat.Service.YouSuggestedPhoto") : l10n("Chat.Service.SuggestedPhoto", f.author)
++    output = said(f.hasImage
++        ? f.byAccount ? l10n("Chat.Service.SuggestPhoto.Info.You", "{{1}}") : l10n("Chat.Service.SuggestPhoto.Info", author)
++        : f.byAccount ? l10n("Chat.Service.YouSuggestedPhoto") : l10n("Chat.Service.SuggestedPhoto", author), [f.author, f.peer])
+ }
+ 
+ on suggestedBirthday(f) {
+-    output = f.byAccount ? l10n("Chat.Service.Birthday.SuggestedToOther", f.peer) : l10n("Chat.Service.Birthday.SuggestedToYou", f.author)
++    output = said(f.byAccount ? l10n("Chat.Service.Birthday.SuggestedToOther", "{{1}}") : l10n("Chat.Service.Birthday.SuggestedToYou", author), [f.author, f.peer])
+ }
+ 
+-on wallpaper(f) { output = wallpaperText(f) }
++on wallpaper(f) { output = said(wallpaperText([...f, "author": author, "peer": "{{1}}"]), [f.author, f.peer]) }
+ 
+ func copyRequestExpiry(f) = f.expired || f.timestamp + f.period < f.now ? l10n("ChatService.CopyProtection.RequestExpired") : nil
+ 
+@@ -147,10 +152,10 @@ on copyProtection(f) {
+     let pending = f.expired != nil
+     let expiry = pending ? copyRequestExpiry(f) : nil
+     let text = pending
+-        ? f.disabled ? l10n("ChatService.CopyProtection.WouldLikeDisable", name) : l10n("ChatService.CopyProtection.WouldLikeEnable", name)
+-        : f.disabled ? l10n("ChatService.CopyProtection.SharingDisabled", name) : l10n("ChatService.CopyProtection.SharingEnabled", name)
++        ? f.disabled ? l10n("ChatService.CopyProtection.WouldLikeDisable", author) : l10n("ChatService.CopyProtection.WouldLikeEnable", author)
++        : f.disabled ? l10n("ChatService.CopyProtection.SharingDisabled", author) : l10n("ChatService.CopyProtection.SharingEnabled", author)
+     let canAnswer = pending && f.privateChat && f.incoming && !f.byAccount
+-    output = expiry != nil ? ["text": expiry] : ["text": text, "name": name, "details": pending ? sharingRequestDetails(f, name) : nil,
++    output = expiry != nil ? ["text": said(expiry, [])] : ["text": said(text, [name]), "details": pending ? said(sharingRequestDetails(f, author), [name]) : nil,
+         "request": canAnswer ? f.disabled : nil, "accept": canAnswer ? f.disabled : nil, "reject": canAnswer ? f.previous : nil]
+ }
+ 
+@@ -183,49 +188,47 @@ on inviteToCall(f) {
+ }
+ 
+ on memberChange(f) {
+-    let selfChange = first(f.members).id == f.authorId
+-    let text = selfChange ? f.adding ? l10n("Chat.Service.Group.AddedSelf", f.author) : l10n("Chat.Service.Group.RemovedSelf", f.author)
+-        : f.adding ? l10n("Chat.Service.Group.AddedMembers1", f.author, f.names) : l10n("Chat.Service.Group.RemovedMembers1", f.author, f.names)
+-    output = ["text": text, "members": selfChange ? [] : linkedMembers(f.members)]
++    let text = f.own ? f.adding ? l10n("Chat.Service.Group.AddedSelf", author) : l10n("Chat.Service.Group.RemovedSelf", author)
++        : f.adding ? l10n("Chat.Service.Group.AddedMembers1", author, people(f.names)) : l10n("Chat.Service.Group.RemovedMembers1", author, people(f.names))
++    output = said(text, [f.author] + f.names)
+ }
+ 
+ on memberNotice(f) {
+-    output = f.kind == "joinedByLink" ? l10n("Chat.Service.Group.JoinedByLink", f.author)
+-        : f.kind == "joinedTelegram" ? l10n("Chat.Service.PeerJoinedTelegram", f.author)
++    output = said(f.kind == "joinedByLink" ? l10n("Chat.Service.Group.JoinedByLink", author)
++        : f.kind == "joinedTelegram" ? l10n("Chat.Service.PeerJoinedTelegram", author)
+         : f.byAccount ? f.channel ? l10n("ChatService.JoinedChannelByRequest") : l10n("ChatService.JoinedGroupByRequest")
+-        : f.channel ? l10n("ChatService.UserJoinedChannelByRequest", f.author) : l10n("ChatService.UserJoinedGroupByRequest", f.author)
++        : f.channel ? l10n("ChatService.UserJoinedChannelByRequest", author) : l10n("ChatService.UserJoinedGroupByRequest", author), [f.author])
+ }
+ 
+-on joinedChannel { output = l10n("ChatService.JoinedChannel") }
++on joinedChannel { output = said(l10n("ChatService.JoinedChannel"), []) }
+ 
+ on communityChanged(f) {
+     let text = !f.linked ? l10n("TextUtils.RemovedFromCommunity")
+         : f.title == nil ? nil
+-        : f.bot ? l10n("ChatService.BotAddedToCommunity", f.title)
+-        : f.channel ? l10n("ChatService.ChannelAddedToCommunity", f.title)
+-        : f.byAccount ? l10n("ChatService.YouAddedGroup", f.title)
+-        : l10n("ChatService.AddedGroup", f.author, f.title)
+-    output = text != nil ? ["text": text, "asset": f.linked] : nil
++        : f.bot ? l10n("ChatService.BotAddedToCommunity", "{{1}}")
++        : f.channel ? l10n("ChatService.ChannelAddedToCommunity", "{{1}}")
++        : f.byAccount ? l10n("ChatService.YouAddedGroup", "{{1}}")
++        : l10n("ChatService.AddedGroup", "{{0}}", "{{1}}")
++    output = text != nil ? ["text": said(text, [f.author, f.title]), "asset": f.linked] : nil
+ }
+ 
+ on joinedViaCommunity(f) {
+-    output = ["text": f.byAccount ? l10n("TextUtils.JoinedViaCommunityYou") : l10n("TextUtils.JoinedViaCommunity", f.author),
+-        "linkAuthor": !f.byAccount]
++    output = said(f.byAccount ? l10n("TextUtils.JoinedViaCommunityYou") : l10n("TextUtils.JoinedViaCommunity", author), [f.author])
+ }
+ 
+ on creatorChanged(f) {
+-    output = f.pending ? l10n("Notification.GroupCreatorChangePending", f.author, f.target)
+-        : l10n("Notification.GroupCreatorChangeApplied", f.author, f.target)
++    output = said(f.pending ? l10n("Notification.GroupCreatorChangePending", author, people(f.names))
++        : l10n("Notification.GroupCreatorChangeApplied", author, people(f.names)), [f.author] + f.names)
+ }
+ 
+ on botNotice(f) {
+-    output = f.kind == "domain" ? l10n("Chat.Service.BotPermissionAllowed", f.value)
+-        : f.kind == "app" ? l10n("AuthSessions.MessageApp", f.value ?? "")
+-        : f.kind == "webData" ? l10n("Chat.Service.WebData", f.value)
+-        : l10n("Chat.Service.BotWriteAllowed")
++    output = said(f.kind == "domain" ? l10n("Chat.Service.BotPermissionAllowed", "{{0}}")
++        : f.kind == "app" ? l10n("AuthSessions.MessageApp", "{{0}}")
++        : f.kind == "webData" ? l10n("Chat.Service.WebData", "{{0}}")
++        : l10n("Chat.Service.BotWriteAllowed"), [f.value ?? ""])
+ }
+ 
+-on gameScore(f) { output = l10nPlural("ChatList.Service.GameScored1", f.score, f.game ?? "") }
++on gameScore(f) { output = said(l10nPlural("ChatList.Service.GameScored1", f.score, "{{0}}"), [f.game ?? ""]) }
+ 
+ let secureTypeKeys = [
+     "SecureId.Request.Permission.PersonalDetails", "SecureId.Request.Permission.Passport",
+@@ -239,61 +242,48 @@ let secureTypeKeys = [
+ 
+ on secureValues(f) {
+     let labels = map(filter(f.types, code => code >= 0 && code < count(secureTypeKeys)), code => l10n(secureTypeKeys[code]))
+-    output = l10n("Chat.Service.SecureId.AccessGranted", f.peer, join(labels, ", "))
++    output = said(l10n("Chat.Service.SecureId.AccessGranted", "{{0}}", "{{1}}"), [f.peer, join(labels, ", ")])
+ }
+ 
+ on requestedPeer(f) {
+     let available = filter(f.names, name => name != nil)
+-    output = f.bot == nil ? nil
+-        : count(f.names) == 1 ? count(available) == 1 ? l10n("Chat.Service.PeerRequested", first(available), f.bot) : ""
+-        : l10n("Chat.Service.PeerRequested.Multiple", join(available, ", "), f.bot)
++    output = said(f.bot == nil ? nil
++        : count(f.names) == 1 ? count(available) == 1 ? l10n("Chat.Service.PeerRequested", people(available), "{{0}}") : ""
++        : l10n("Chat.Service.PeerRequested.Multiple", people(available), "{{0}}"), [f.bot] + available)
+ }
+ 
+ on botInvitation(f) {
+     let named = f.inviter != nil && f.inviter != ""
+-    let text = f.forBot ? named ? l10n("Bot.InvitationServiceText.InvitedYou", f.inviter) : l10n("Bot.InvitationServiceText.YouInvited")
+-        : named ? l10n("Bot.InvitationServiceText.InvitedUser", f.inviter) : l10n("Bot.InvitationServiceText.UserInvited")
+-    output = ["text": text, "linkLength": named ? utf16(f.inviter) : nil]
++    let inviter = "[{{0}}](0)"
++    output = said(f.forBot ? named ? l10n("Bot.InvitationServiceText.InvitedYou", inviter) : l10n("Bot.InvitationServiceText.YouInvited")
++        : named ? l10n("Bot.InvitationServiceText.InvitedUser", inviter) : l10n("Bot.InvitationServiceText.UserInvited"), [f.inviter])
+ }
+ 
+-on managedBot(f) { output = l10n("ChatService.ManagedBotCreated", f.author, f.bot) }
++on managedBot(f) { output = said(l10n("ChatService.ManagedBotCreated", author, people([f.bot])), [f.author, f.bot]) }
+ 
+ func shortTopicTitle(title) = count(title) > 30 ? substring(title, 0, 27) + "..." : title
+ 
+-func topicChangeText(author, byAccount, change, marker) {
+-    let value = change.value
+-    let title = shortTopicTitle(value ?? "")
+-    return change.kind == "icon" ? marker != nil
+-        ? byAccount ? l10n("Chat.Service.Group.TopicEdited.You.Icon", marker) : l10n("Chat.Service.Group.TopicEdited.Icon", author, marker)
++func topicChangeText(byAccount, change) {
++    let icon = "[{{2}}](icon)"
++    return change.kind == "icon" ? change.value != nil
++        ? byAccount ? l10n("Chat.Service.Group.TopicEdited.You.Icon", icon) : l10n("Chat.Service.Group.TopicEdited.Icon", author, icon)
+         : byAccount ? l10n("Chat.Service.Group.TopicEdited.You.Icon.Removed") : l10n("Chat.Service.Group.TopicEdited.Icon.Removed", author)
+-    : change.kind == "closed" ? value
++    : change.kind == "closed" ? change.value
+         ? byAccount ? l10n("Chat.Service.Group.TopicEdited.You.Paused") : l10n("Chat.Service.Group.TopicEdited.Paused", author)
+         : byAccount ? l10n("Chat.Service.Group.TopicEdited.You.Resumed") : l10n("Chat.Service.Group.TopicEdited.Resumed", author)
+-    : change.kind == "hidden" ? value
++    : change.kind == "hidden" ? change.value
+         ? byAccount ? l10n("Chat.Service.Group.TopicEdited.You.Hided") : l10n("Chat.Service.Group.TopicEdited.Hided", author)
+         : byAccount ? l10n("Chat.Service.Group.TopicEdited.You.Unhided") : l10n("Chat.Service.Group.TopicEdited.Unhided", author)
+-    : byAccount ? l10n("Chat.Service.Group.TopicEdited.You.Title", title) : l10n("Chat.Service.Group.TopicEdited.Title", author, title)
+-}
+-
+-func topicMessageText(f, change, name, marker) {
+-    return f.created ? marker != nil ? l10n("Chat.Service.Group.TopicCreated.Icon", marker, shortTopicTitle(name))
+-        : l10n("Chat.Service.Group.TopicCreated", name, name)
+-        : topicChangeText(name, f.byAccount, change, marker)
++    : byAccount ? l10n("Chat.Service.Group.TopicEdited.You.Title", "{{1}}") : l10n("Chat.Service.Group.TopicEdited.Title", author, "{{1}}")
+ }
+ 
+ on topic(f) {
+     let change = first(f.changes)
+     let icon = f.created ? f.icon : change.kind == "icon" ? change.value : nil
+-    let marker = icon != nil ? "~~\(icon)~~" : nil
+-    let name = f.created ? f.title : f.author
+-    let text = topicMessageText(f, change, name, marker)
+-    // Keep the original text. Mask matching names only to locate the icon at the same UTF-16 offset.
+-    let probe = marker != nil && contains(name, marker)
+-        ? topicMessageText(f, change, replace(name, "~", "_"), marker) : text
+-    let position = marker != nil ? indexOf(probe, marker) : -1
+-    let start = position >= 0 ? utf16(substring(probe, 0, position)) : nil
+-    output = ["text": text, "created": f.created, "icon": icon,
+-        "iconStart": start, "iconLength": start != nil ? utf16(marker) : nil]
++    let title = f.created ? f.title : change.kind == "title" ? change.value : ""
++    let text = !f.created ? topicChangeText(f.byAccount, change)
++        : icon != nil ? l10n("Chat.Service.Group.TopicCreated.Icon", "[{{2}}](icon)", "{{1}}") : l10n("Chat.Service.Group.TopicCreated", "{{1}}", "{{1}}")
++    output = ["text": said(text, [f.author, f.created && icon == nil ? title : shortTopicTitle(title), "~~\(icon)~~"]), "icon": icon]
+ }
+ 
+ func replaceServiceToken(text, token, value) {
+@@ -348,8 +338,8 @@ on todo(f) {
+ 
+ on pollOption(f) {
+     let option = "'\(f.option)'"
+-    output = ["text": f.added ? l10n("ChatService.PollOptionAppended", f.author, option)
+-        : l10n("ChatService.PollOptionDeleted", f.author, option), "option": option, "focusOption": f.added]
++    let link = "[{{1}}](option)"
++    output = said(f.added ? l10n("ChatService.PollOptionAppended", author, link) : l10n("ChatService.PollOptionDeleted", author, link), [f.author, option])
+ }
+ 
+ func paymentReceiptText(f, recipient, title) =
+diff --git a/packages/ChatModeTypes/Sources/ChatModeTypes/Loom/chat.service.presentation.test.loom b/packages/ChatModeTypes/Sources/ChatModeTypes/Loom/chat.service.presentation.test.loom
+index e3a047b1..75addae6 100644
+--- a/packages/ChatModeTypes/Sources/ChatModeTypes/Loom/chat.service.presentation.test.loom
++++ b/packages/ChatModeTypes/Sources/ChatModeTypes/Loom/chat.service.presentation.test.loom
+@@ -1,97 +1,104 @@
++test "a name with marks and places in it stays as it is written" {
++    handle("title", args: [["channel": false, "author": "**[a](b)**", "title": "{{0}} ** {{1}}"]])
++    expect(state("output") == [["text": "**[a](b)**", "link": "author"], ["text": " changed the group name to \"{{0}} ** {{1}}\""]])
++    handle("suggestedBirthday", args: [["byAccount": true, "author": "You", "peer": "**[a](b)**"]])
++    expect(state("output") == [["text": "You suggested **[a](b)** to add a birthday"]])
++    handle("memberChange", args: [["adding": true, "author": "{{1}}", "names": ["**", "**"]]])
++    expect(state("output") == [["text": "{{1}}", "link": "author"], ["text": " invited "], ["text": "**", "link": "0"], ["text": ", "], ["text": "**", "link": "1"]])
++}
++
+ test "channel and group creation differ in author linking" {
+     handle("groupCreated", args: [["channel": true, "author": "Ada", "title": "Peers"]])
+-    expect(state("output").text == "Channel created" && !state("output").linkAuthor)
++    expect(state("output") == [["text": "Channel created"]])
+     handle("groupCreated", args: [["channel": false, "author": "Ada", "title": "Peers"]])
+-    expect(state("output").text == "Ada created the group \"Peers\"" && state("output").linkAuthor)
++    expect(state("output") == [["text": "Ada", "link": "author"], ["text": " created the group \"Peers\""]])
+     handle("title", args: [["channel": true, "author": "Ada", "title": "Peers"]])
+-    expect(state("output") == "Channel renamed to \"Peers\"")
++    expect(state("output") == [["text": "Channel renamed to \"Peers\""]])
+     handle("title", args: [["channel": false, "author": "Ada", "title": "Peers"]])
+-    expect(state("output") == "Ada changed the group name to \"Peers\"")
++    expect(state("output") == [["text": "Ada", "link": "author"], ["text": " changed the group name to \"Peers\""]])
+ }
+ 
+ test "photo changes distinguish still pictures, video and removal" {
+     handle("photo", args: [["channel": false, "author": "Ada", "hasImage": true, "hasVideo": false]])
+-    expect(state("output") == "Ada updated group photo")
++    expect(state("output") == [["text": "Ada", "link": "author"], ["text": " updated group photo"]])
+     handle("photo", args: [["channel": false, "author": "Ada", "hasImage": true, "hasVideo": true]])
+-    expect(state("output") == "Ada updated the group photo")
++    expect(state("output") == [["text": "Ada", "link": "author"], ["text": " updated the group photo"]])
+     handle("photo", args: [["channel": true, "author": "Ada", "hasImage": false, "hasVideo": false]])
+-    expect(state("output") == "Channel photo removed")
++    expect(state("output") == [["text": "Channel photo removed"]])
+ }
+ 
+ test "pinned previews preserve whole graphemes and supply the linked snippet" {
+     handle("pinned", args: [["text": "12345678901234567890123456👩🏽‍💻wxyz", "author": "Ada"]])
+-    expect(state("output").snippet == "12345678901234567890123456👩🏽‍💻...")
+-    expect(state("output").text == "Ada pinned \"12345678901234567890123456👩🏽‍💻...\"")
++    expect(state("output") == [["text": "Ada", "link": "author"], ["text": " pinned \""], ["text": "12345678901234567890123456👩🏽‍💻...", "link": "message"], ["text": "\""]])
+     handle("pinned", args: [["text": "a\nb", "author": "Ada"]])
+-    expect(state("output").snippet == "a b")
++    expect(state("output") == [["text": "Ada", "link": "author"], ["text": " pinned \""], ["text": "a b", "link": "message"], ["text": "\""]])
+     handle("pinned", args: [["text": "a\nb", "restricted": "", "author": "Ada"]])
+-    expect(state("output").snippet == "")
++    expect(state("output") == [["text": "Ada", "link": "author"], ["text": " pinned message"]])
+     handle("pinned", args: [["text": "a\nb", "restricted": "Unavailable", "author": "Ada"]])
+-    expect(state("output").snippet == "Unavailable")
++    expect(state("output") == [["text": "Ada", "link": "author"], ["text": " pinned \""], ["text": "Unavailable", "link": "message"], ["text": "\""]])
+ }
+ 
+ test "a pinned message that is gone leaves no empty quotes" {
+     handle("pinned", args: [["text": "", "restricted": nil, "author": "Ada"]])
+-    expect(state("output") == ["text": "Ada pinned message", "snippet": ""])
++    expect(state("output") == [["text": "Ada", "link": "author"], ["text": " pinned message"]])
+     handle("pinned", args: [["text": " \n", "author": "Ada"]])
+-    expect(state("output").text == "Ada pinned message")
++    expect(state("output") == [["text": "Ada", "link": "author"], ["text": " pinned message"]])
+     handle("pinned", args: [["text": "Rig", "restricted": "", "author": "Ada"]])
+-    expect(state("output").text == "Ada pinned message")
++    expect(state("output") == [["text": "Ada", "link": "author"], ["text": " pinned message"]])
+     handle("pinned", args: [["text": "", "restricted": "Unavailable", "author": "Ada"]])
+-    expect(state("output").text == "Ada pinned \"Unavailable\"")
++    expect(state("output") == [["text": "Ada", "link": "author"], ["text": " pinned \""], ["text": "Unavailable", "link": "message"], ["text": "\""]])
+     handle("pinned", args: [["text": "0", "author": "Ada"]])
+-    expect(state("output") == ["text": "Ada pinned \"0\"", "snippet": "0"])
++    expect(state("output") == [["text": "Ada", "link": "author"], ["text": " pinned \""], ["text": "0", "link": "message"], ["text": "\""]])
+ }
+ 
+ test "missing authors suppress timers and the current account takes priority over group mode" {
+     handle("timer", args: [["hasAuthor": false, "seconds": 60, "channel": true]])
+     expect(state("output") == nil)
+     handle("timer", args: [["hasAuthor": true, "seconds": 0, "channel": true, "byAccount": true]])
+-    expect(state("output").text == "You disabled the auto-delete timer" && !state("output").linkAuthor)
++    expect(state("output") == [["text": "You disabled the auto-delete timer"]])
+     handle("timer", args: [["hasAuthor": true, "seconds": 125, "group": true, "global": true]])
+-    expect(state("output").text == "A group admin set messages to auto-delete after 2 minutes" && state("output").linkAuthor)
++    expect(state("output") == [["text": "A group admin set messages to auto-delete after 2 minutes"]])
+     handle("timer", args: [["hasAuthor": true, "seconds": 4838400, "channel": true]])
+-    expect(state("output").text == "Messages in this channel will be automatically deleted after 2 months")
++    expect(state("output") == [["text": "Messages in this channel will be automatically deleted after 2 months"]])
+     handle("timer", args: [["hasAuthor": true, "seconds": 172800, "author": "Ada", "global": true]])
+-    expect(contains(state("output").text, "Ada uses a self-destruct timer for all chats."))
+-    expect(contains(state("output").text, "after 2 days they are sent."))
++    expect(state("output") == [["text": "Ada", "link": "author"], ["text": " uses a self-destruct timer for all chats.\nAll new messages in this chat will be automatically deleted after 2 days they are sent."]])
+ }
+ 
+ test "a one-year auto-delete timer is named in years" {
+     handle("timer", args: [["hasAuthor": true, "seconds": 31536000, "channel": true]])
+-    expect(state("output").text == "Messages in this channel will be automatically deleted after 1 year")
++    expect(state("output") == [["text": "Messages in this channel will be automatically deleted after 1 year"]])
+     handle("timer", args: [["hasAuthor": true, "seconds": 15724800, "channel": true]])
+-    expect(state("output").text == "Messages in this channel will be automatically deleted after 6 months")
++    expect(state("output") == [["text": "Messages in this channel will be automatically deleted after 6 months"]])
+ }
+ 
+ test "location proximity uses ordered names and prefers the sender account" {
+     handle("proximity", args: [["from": "Ada", "to": "Bea", "fromAccount": true, "toAccount": true, "distance": "20 meters"]])
+-    expect(state("output") == "You are now within 20 meters from Bea")
++    expect(state("output") == [["text": "You are now within 20 meters from "], ["text": "Bea", "link": "1"]])
+     handle("proximity", args: [["from": "Ada", "to": "Bea", "fromAccount": false, "toAccount": true, "distance": "20 meters"]])
+-    expect(state("output") == "Ada is now within 20 meters from you")
++    expect(state("output") == [["text": "Ada", "link": "0"], ["text": " is now within 20 meters from you"]])
+     handle("proximity", args: [["from": "Ada", "to": "Bea", "fromAccount": false, "toAccount": false, "distance": "20 meters"]])
+-    expect(state("output") == "Ada is now within 20 meters from Bea")
++    expect(state("output") == [["text": "Ada", "link": "0"], ["text": " is now within 20 meters from "], ["text": "Bea", "link": "1"]])
+ }
+ 
+ test "theme, profile photo and wallpaper captions preserve self versus peer wording" {
+     handle("theme", args: [["byAccount": false, "author": "**[a](b)**", "emoji": "🌙"]])
+-    expect(state("output").text == "**[a](b)** changed the chat theme to 🌙" && state("output").linkEmoji)
++    expect(state("output") == [["text": "**[a](b)**", "link": "author"], ["text": " changed the chat theme to "], ["text": "🌙", "link": "emoji"]])
+     handle("theme", args: [["byAccount": true, "author": "Ada", "emoji": ""]])
+-    expect(state("output").text == "You disabled the chat theme" && !state("output").linkEmoji)
++    expect(state("output") == [["text": "You disabled the chat theme"]])
+     handle("giftTheme", args: [["title": "Moon", "number": 25, "incoming": true, "author": "Ada"]])
+-    expect(state("output") == "Ada set Moon #25 as a new theme for this chat.")
++    expect(state("output") == [["text": "Ada", "link": "author"], ["text": " set Moon #25 as a new theme for this chat."]])
+     handle("suggestedPhoto", args: [["byAccount": true, "hasImage": true, "peer": "Bea"]])
+-    expect(state("output") == "You suggested Bea to use this photo for their Telegram profile.")
++    expect(state("output") == [["text": "You suggested Bea to use this photo for their Telegram profile."]])
+     handle("suggestedPhoto", args: [["byAccount": false, "hasImage": false, "author": "Ada"]])
+-    expect(state("output") == "Ada suggests this photo for your Telegram profile")
++    expect(state("output") == [["text": "Ada", "link": "author"], ["text": " suggests this photo for your Telegram profile"]])
+     handle("suggestedBirthday", args: [["byAccount": true, "author": "You", "peer": "Bea"]])
+-    expect(state("output") == "You suggested Bea to add a birthday")
++    expect(state("output") == [["text": "You suggested Bea to add a birthday"]])
+     handle("suggestedBirthday", args: [["byAccount": false, "author": "Ada", "peer": "Bea"]])
+-    expect(state("output") == "Ada suggested you add your birthday")
++    expect(state("output") == [["text": "Ada", "link": "author"], ["text": " suggested you add your birthday"]])
+     handle("wallpaper", args: [["byAccount": true, "forBoth": true, "same": false, "peer": "Bea"]])
+-    expect(state("output") == "You set a new wallpaper for Bea and you")
++    expect(state("output") == [["text": "You set a new wallpaper for Bea and you"]])
+     handle("wallpaper", args: [["byAccount": false, "same": true, "author": "Ada"]])
+-    expect(state("output") == "Ada set the same wallpaper for this chat")
++    expect(state("output") == [["text": "Ada", "link": "author"], ["text": " set the same wallpaper for this chat"]])
+ }
+ 
+ test "copy protection expires only past the deadline unless explicitly expired" {
+@@ -102,14 +109,14 @@ test "copy protection expires only past the deadline unless explicitly expired"
+     handle("copyRequest", args: [["expired": true, "timestamp": 1000, "period": 200, "now": 1199]])
+     expect(state("output") == "Sharing request has expired")
+     handle("copyProtection", args: [["byAccount": true, "disabled": true, "expired": false, "timestamp": 1000, "period": 200, "now": 1200]])
+-    expect(state("output").text == "You would like to disable sharing" && state("output").name == "You" && state("output").request == nil)
++    expect(state("output").text == [["text": "You", "link": "author"], ["text": " would like to disable sharing"]] && state("output").request == nil)
+     handle("copyProtection", args: [["author": "Ada", "privateChat": true, "incoming": true, "previous": true, "disabled": false, "expired": false, "timestamp": 1000, "period": 200, "now": 1199]])
+     expect(output.accept == false && output.reject == true)
+-    expect(state("output").text == "Ada would like to enable sharing" && state("output").name == "Ada" && state("output").request == false)
++    expect(state("output").text == [["text": "Ada", "link": "author"], ["text": " would like to enable sharing"]] && state("output").request == false)
+     handle("copyProtection", args: [["author": "Ada", "disabled": true, "expired": true, "timestamp": 1000, "period": 200, "now": 1199]])
+-    expect(state("output").text == "Sharing request has expired" && state("output").name == nil && state("output").request == nil)
++    expect(state("output").text == [["text": "Sharing request has expired"]] && state("output").request == nil)
+     handle("copyProtection", args: [["byAccount": true, "disabled": false, "author": "Ada"]])
+-    expect(state("output").text == "You enabled sharing in this chat" && state("output").name == "You" && state("output").request == nil)
++    expect(state("output").text == [["text": "You", "link": "author"], ["text": " enabled sharing in this chat"]] && state("output").request == nil)
+ }
+ 
+ test "only incoming private requests can be answered through their deadline" {
+@@ -125,13 +132,13 @@ test "only incoming private requests can be answered through their deadline" {
+ 
+ test "an open sharing request lists what it covers in the chat and stays short elsewhere" {
+     handle("copyProtection", args: [["author": "Ada", "privateChat": true, "incoming": true, "previous": false, "disabled": true, "expired": false, "timestamp": 1000, "period": 200, "now": 1200]])
+-    expect(output.details == "Ada would like to disable sharing in this chat, which includes:\nForwarding messages\nSaving photos and videos\nCopying messages\nTaking screenshots" && output.text == "Ada would like to disable sharing")
++    expect(output.details == [["text": "Ada", "link": "author"], ["text": " would like to disable sharing in this chat, which includes:\nForwarding messages\nSaving photos and videos\nCopying messages\nTaking screenshots"]] && output.text == [["text": "Ada", "link": "author"], ["text": " would like to disable sharing"]])
+     handle("copyProtection", args: [["byAccount": true, "privateChat": true, "incoming": false, "previous": true, "disabled": false, "expired": false, "timestamp": 1000, "period": 200, "now": 1200]])
+-    expect(output.details == "You would like to enable sharing in this chat, which includes:\nForwarding messages\nSaving photos and videos\nCopying messages\nTaking screenshots" && output.text == "You would like to enable sharing")
++    expect(output.details == [["text": "You", "link": "author"], ["text": " would like to enable sharing in this chat, which includes:\nForwarding messages\nSaving photos and videos\nCopying messages\nTaking screenshots"]] && output.text == [["text": "You", "link": "author"], ["text": " would like to enable sharing"]])
+     handle("copyProtection", args: [["author": "Ada", "privateChat": true, "incoming": true, "previous": false, "disabled": true, "expired": false, "timestamp": 1000, "period": 200, "now": 1201]])
+-    expect(output.details == nil && output.text == "Sharing request has expired")
++    expect(output.details == nil && output.text == [["text": "Sharing request has expired"]])
+     handle("copyProtection", args: [["author": "Ada", "disabled": true]])
+-    expect(output.details == nil && output.text == "Ada disabled sharing in this chat")
++    expect(output.details == nil && output.text == [["text": "Ada", "link": "author"], ["text": " disabled sharing in this chat"]])
+ }
+ 
+ test "a finished call has no join action and scheduled calls keep the author marker" {
+@@ -166,93 +173,84 @@ test "custom posts, upgraded groups and screenshot notices keep their existing w
+     handle("customText", args: [["text": "copy from bot"]])
+     expect(!state("output"))
+     handle("migrated")
+-    expect(state("output") == "This group was upgraded to a supergroup")
++    expect(state("output") == [["text": "This group was upgraded to a supergroup"]])
+     handle("screenshot", args: [["author": "Ada"]])
+-    expect(state("output") == "Ada took a screenshot!")
++    expect(state("output") == [["text": "Ada", "link": "author"], ["text": " took a screenshot!"]])
+ }
+ 
+ test "member events distinguish self and other members and preserve link slots" {
+-    handle("memberChange", args: [["adding": true, "author": "Ada", "authorId": "1", "members": [
+-        ["id": "1", "index": 0, "available": true], ["id": "2", "index": 1, "available": true]
+-    ]]])
+-    expect(state("output").text == "Ada joined the group" && count(state("output").members) == 0)
+-    handle("memberChange", args: [["adding": false, "author": "Ada", "authorId": "3", "members": [
+-        ["id": "1", "index": 0, "available": true], ["id": "2", "index": 1, "available": false],
+-        ["id": "4", "index": 2, "available": true]
+-    ], "names": "Bea, Cy"]])
+-    expect(state("output").text == "Ada removed Bea, Cy")
+-    expect(state("output").members == [["index": 0, "leading": "", "trailing": ", "], ["index": 2, "leading": " ", "trailing": ""]])
++    handle("memberChange", args: [["adding": true, "own": true, "author": "Ada", "names": ["Ada", "Bea"]]])
++    expect(state("output") == [["text": "Ada", "link": "author"], ["text": " joined the group"]])
++    handle("memberChange", args: [["adding": false, "own": false, "author": "Ada", "names": ["Bea", "Cy"]]])
++    expect(state("output") == [["text": "Ada", "link": "author"], ["text": " removed "], ["text": "Bea", "link": "0"], ["text": ", "], ["text": "Cy", "link": "1"]])
+ }
+ 
+ test "member notices select account and channel wording in the service row" {
+     handle("memberNotice", args: [["kind": "joinedByRequest", "byAccount": true, "channel": true, "author": "Ada"]])
+-    expect(state("output") == "Your request to join the channel was approved")
++    expect(state("output") == [["text": "Your request to join the channel was approved"]])
+     handle("memberNotice", args: [["kind": "joinedByRequest", "byAccount": false, "channel": false, "author": "Ada"]])
+-    expect(state("output") == "Ada was accepted to the group")
++    expect(state("output") == [["text": "Ada", "link": "author"], ["text": " was accepted to the group"]])
+     handle("joinedChannel")
+-    expect(state("output") == "You joined the channel")
++    expect(state("output") == [["text": "You joined the channel"]])
+ }
+ 
+ test "community attachment preserves precedence and creator wording preserves translated order" {
+     handle("communityChanged", args: [["linked": true, "title": "Orbit", "bot": true, "channel": true, "byAccount": true]])
+-    expect(state("output").text == "The bot was added to Orbit community." && state("output").asset)
++    expect(state("output").text == [["text": "The bot was added to Orbit community."]] && state("output").asset)
+     handle("communityChanged", args: [["linked": true, "title": nil]])
+     expect(state("output") == nil)
+     handle("communityChanged", args: [["linked": false]])
+-    expect(state("output").text == "Removed from a community" && !state("output").asset)
++    expect(state("output").text == [["text": "Removed from a community"]] && !state("output").asset)
+     handle("joinedViaCommunity", args: [["byAccount": false, "author": "Ada"]])
+-    expect(state("output").text == "Ada joined the group via community" && state("output").linkAuthor)
+-    handle("creatorChanged", args: [["pending": true, "author": "Ada", "target": "Bea"]])
+-    expect(state("output") == "Bea will become the new main admin in 7 days if Ada does not return.")
++    expect(state("output") == [["text": "Ada", "link": "author"], ["text": " joined the group via community"]])
++    handle("creatorChanged", args: [["pending": true, "author": "Ada", "names": ["Bea"]]])
++    expect(state("output") == [["text": "Bea", "link": "0"], ["text": " will become the new main admin in 7 days if "], ["text": "Ada", "link": "author"], ["text": " does not return."]])
+ }
+ 
+ test "bot captions keep secure field order and distinguish missing requested peers" {
+     handle("secureValues", args: [["peer": "Vault", "types": [9, 0, 2]]])
+-    expect(state("output") == "Vault received the following documents: Email Address, Personal Details, Driver's License")
++    expect(state("output") == [["text": "Vault received the following documents: Email Address, Personal Details, Driver's License"]])
+     handle("requestedPeer", args: [["bot": nil, "names": ["Ada"]]])
+     expect(state("output") == nil)
+     handle("requestedPeer", args: [["bot": "Echo", "names": [nil]]])
+-    expect(state("output") == "")
++    expect(state("output") == [])
+     handle("requestedPeer", args: [["bot": "Echo", "names": ["Ada", nil, "Bea"]]])
+-    expect(state("output") == "You shared Ada, Bea with Echo.")
++    expect(state("output") == [["text": "You shared "], ["text": "Ada", "link": "0"], ["text": ", "], ["text": "Bea", "link": "1"], ["text": " with Echo."]])
+     handle("gameScore", args: [["score": 42, "game": "Puzzle"]])
+-    expect(state("output") == "scored 42 in Puzzle")
++    expect(state("output") == [["text": "scored 42 in Puzzle"]])
+ }
+ 
+-test "bot access and invite notices expose the UTF-16 linked name length" {
++test "bot access and invite notices link the one who invited" {
+     handle("botNotice", args: [["kind": "webData", "value": "Start"]])
+-    expect(state("output") == "Data from the \"Start\" button was transferred to the bot.")
++    expect(state("output") == [["text": "Data from the \"Start\" button was transferred to the bot."]])
+     handle("botNotice", args: [["kind": "domain", "value": "example.com"]])
+-    expect(state("output") == "You allowed this bot to message you when you logged in on example.com")
++    expect(state("output") == [["text": "You allowed this bot to message you when you logged in on example.com"]])
+     handle("botInvitation", args: [["forBot": true, "inviter": "👩🏽‍💻"]])
+-    expect(state("output").text == "👩🏽‍💻 invited you to this bot." && state("output").linkLength == 7)
++    expect(state("output") == [["text": "👩🏽‍💻", "link": "0"], ["text": " invited you to this bot."]])
+     handle("botInvitation", args: [["forBot": false, "inviter": ""]])
+-    expect(state("output").text == "This user was invited to the bot." && state("output").linkLength == nil)
++    expect(state("output") == [["text": "This user was invited to the bot."]])
+ }
+ 
+-test "topic row uses the first change and retains intact 64-bit icon marker ranges" {
++test "topic row uses the first change and keeps a 64-bit icon whole" {
+     handle("topic", args: [["created": false, "author": "👩‍💻", "byAccount": false, "changes": [
+         ["kind": "icon", "value": "9223372036854775807"], ["kind": "closed", "value": true]
+     ]]])
+-    expect(state("output").text == "👩‍💻 changed topic icon to ~~9223372036854775807~~")
+-    expect(state("output").icon == "9223372036854775807")
+-    expect(state("output").iconStart == 28 && state("output").iconLength == 23)
++    expect(state("output").text == [["text": "👩‍💻", "link": "author"], ["text": " changed topic icon to "], ["text": "~~9223372036854775807~~", "link": "icon"]] && state("output").icon == "9223372036854775807")
+     handle("topic", args: [["created": false, "byAccount": true, "changes": [["kind": "hidden", "value": false]]]])
+-    expect(state("output").text == "You unhid the general topic" && state("output").icon == nil)
++    expect(state("output").text == [["text": "You unhid the general topic"]] && state("output").icon == nil)
+     handle("topic", args: [["created": false, "byAccount": true, "changes": [["kind": "icon", "value": nil]]]])
+-    expect(state("output").text == "You removed the icon")
++    expect(state("output").text == [["text": "You removed the icon"]])
+     handle("topic", args: [["created": true, "title": "12345678901234567890123456👩🏽‍💻wxyz", "icon": "7"]])
+-    expect(state("output").text == "~~7~~ \"12345678901234567890123456👩🏽‍💻...\" was created" && state("output").created)
++    expect(state("output").text == [["text": "~~7~~", "link": "icon"], ["text": " \"12345678901234567890123456👩🏽‍💻...\" was created"]])
+     handle("topic", args: [["created": true, "title": "12345678901234567890123456👩🏽‍💻wxyz"]])
+-    expect(state("output").text == "The topic \"12345678901234567890123456👩🏽‍💻wxyz\" was created")
++    expect(state("output").text == [["text": "The topic \"12345678901234567890123456👩🏽‍💻wxyz\" was created"]])
+ }
+ 
+ test "the topic icon stays on its argument when the name contains its marker" {
+     handle("topic", args: [["created": false, "author": "👩‍💻 ~~7~~", "byAccount": false, "changes": [["kind": "icon", "value": "7"]]]])
+-    expect(state("output").text == "👩‍💻 ~~7~~ changed topic icon to ~~7~~")
+-    expect(state("output").iconStart == 34 && state("output").iconLength == 5)
++    expect(state("output").text == [["text": "👩‍💻 ~~7~~", "link": "author"], ["text": " changed topic icon to "], ["text": "~~7~~", "link": "icon"]])
+     handle("topic", args: [["created": true, "title": "~~7~~", "icon": "7"]])
+-    expect(state("output").text == "~~7~~ \"~~7~~\" was created" && state("output").iconStart == 0)
++    expect(state("output").text == [["text": "~~7~~", "link": "icon"], ["text": " \"~~7~~\" was created"]])
+ }
+ 
+ test "checklist completions preserve item order and offsets with multiple marked lists" {
+@@ -291,11 +289,11 @@ test "Removed tasks retain a spoken completion object" {
+     expect(state("output").positions == [])
+ }
+ 
+-test "poll option deletion keeps the poll link but omits the option focus" {
++test "an added or deleted poll option links to the poll" {
+     handle("pollOption", args: [["added": true, "author": "Ada", "option": "A"]])
+-    expect(state("output").text == "Ada added a new option: 'A'" && state("output").option == "'A'" && state("output").focusOption)
++    expect(state("output") == [["text": "Ada", "link": "author"], ["text": " added a new option: "], ["text": "'A'", "link": "option"]])
+     handle("pollOption", args: [["added": false, "author": "Ada", "option": "A"]])
+-    expect(state("output").text == "Ada deleted an option: 'A'" && !state("output").focusOption)
++    expect(state("output") == [["text": "Ada", "link": "author"], ["text": " deleted an option: "], ["text": "'A'", "link": "option"]])
+ }
+ 
+ test "invoice payment status chooses the invoice peer and only links a matching receipt" {
+diff --git a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ChatServicePresentation.swift b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ChatServicePresentation.swift
+index 386d46af..ecb3d3d4 100644
+--- a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ChatServicePresentation.swift
++++ b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ChatServicePresentation.swift
+@@ -14,7 +14,15 @@ public enum ChatServicePresentation {
+     }
+ 
+     public static func text(_ handler: String, _ facts: [String: Value] = [:]) -> String? {
+-        resolve(handler, facts)?.asString
++        plain(resolve(handler, facts))
++    }
++
++    public static func plain(_ text: Value?) -> String? {
++        guard let runs = text?.asList else { return text?.asString }
++        return runs.map { run in
++            guard case let .record(run) = run else { return "" }
++            return run["text"]?.asString ?? ""
++        }.joined()
+     }
+ 
+     public static func record(_ handler: String, _ facts: [String: Value]) -> LoomRecord? {
+@@ -28,24 +36,25 @@ public enum ChatServicePresentation {
+         })
+     }
+ 
+-    public static func members(_ action: TelegramMediaActionType, in message: EngineRawMessage, by author: String, byAccount: Bool, names: ([EnginePeer.Id]) -> String) -> String? {
++    public static func members(_ action: TelegramMediaActionType, in message: EngineRawMessage, by author: String, byAccount: Bool, names: ([EnginePeer.Id]) -> [String]) -> Value? {
+         let common: [String: Value] = ["author": .string(author), "byAccount": .bool(byAccount), "channel": .bool(message.peers[message.id.peerId]?.isChannel == true)]
+-        func change(_ ids: [EnginePeer.Id], adding: Bool) -> String? {
+-            record("memberChange", common.merging(["adding": .bool(adding), "authorId": message.author.map { .string("\($0.id.toInt64())") } ?? .null,
+-                                                   "members": peers(ids, in: message), "names": .string(names(ids))]) { $1 })?["text"]?.asString
++        func say(_ handler: String, _ facts: [String: Value]) -> Value? { resolve(handler, common.merging(facts) { $1 }) }
++        func list(_ ids: [EnginePeer.Id]) -> Value { .list(names(ids).map(Value.string)) }
++        func change(_ ids: [EnginePeer.Id], adding: Bool) -> Value? {
++            say("memberChange", ["adding": .bool(adding), "own": .bool(ids.first == message.author?.id), "names": list(ids)])
+         }
+-        func notice(_ kind: String) -> String? { text("memberNotice", common.merging(["kind": .string(kind)]) { $1 }) }
++        func notice(_ kind: String) -> Value? { say("memberNotice", ["kind": .string(kind)]) }
+         switch action {
+         case let .addedMembers(ids): return change(ids, adding: true)
+         case let .removedMembers(ids): return change(ids, adding: false)
+         case .joinedByLink: return notice("joinedByLink")
+         case .joinedByRequest: return notice("joinedByRequest")
+         case .peerJoined: return notice("joinedTelegram")
+-        case .joinedChannel: return text("joinedChannel")
+-        case .joinedViaCommunity: return record("joinedViaCommunity", common)?["text"]?.asString
+-        case let .groupCreated(title): return record("groupCreated", common.merging(["title": .string(title)]) { $1 })?["text"]?.asString
++        case .joinedChannel: return resolve("joinedChannel")
++        case .joinedViaCommunity: return resolve("joinedViaCommunity", common)
++        case let .groupCreated(title): return say("groupCreated", ["title": .string(title)])
+         case let .groupCreatorChange(change):
+-            return text("creatorChanged", common.merging(["pending": .bool(change.kind == .pending), "target": .string(names([change.targetPeerId]))]) { $1 })
++            return say("creatorChanged", ["pending": .bool(change.kind == .pending), "names": list([change.targetPeerId])])
+         default: return nil
+         }
+     }
+diff --git a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceMessageText.swift b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceMessageText.swift
+index 05d82424..40dbde0a 100644
+--- a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceMessageText.swift
++++ b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceMessageText.swift
+@@ -37,10 +37,11 @@ struct ServiceTextContext {
+         switch action {
+         case .joinedViaCommunity, .addedMembers, .removedMembers, .joinedByLink, .joinedByRequest, .joinedChannel, .peerJoined, .groupCreatorChange, .groupCreated:
+             let sentence = ChatServicePresentation.members(action, in: message, by: authorName, byAccount: authorId == accountPeerId) { ids in
+-                if case .removedMembers = action { return peerCompactDisplayTitles(ids, message.peers) }
+-                return ids.compactMap { message.peers[$0]?.displayTitle }.joined(separator: ", ")
++                let people = ids.compactMap { message.peers[$0] }
++                if case .removedMembers = action { return people.map(\.compactDisplayTitle) }
++                return people.map(\.displayTitle)
+             }
+-            return (sentence ?? "", [])
++            return (ChatServicePresentation.plain(sentence) ?? "", [])
+         case let .communityChanged(communityId):
+             guard let communityId else { return (L.textUtils.removedFromCommunity, []) }
+             return ((message.peers[communityId] as? TelegramCommunity).map { L.textUtils.addedToCommunity($0.title) } ?? "", [])
+diff --git a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceText/ChatServiceText.swift b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceText/ChatServiceText.swift
+index 583c28ed..0de263ca 100644
+--- a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceText/ChatServiceText.swift
++++ b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceText/ChatServiceText.swift
+@@ -47,7 +47,7 @@ extension ServiceTextContext {
+         case let .setChatTheme(chatTheme):
+             switch chatTheme {
+             case let .emoticon(emoji):
+-                text = ChatServicePresentation.record("theme", facts.merging(["emoji": .string(emoji)]) { $1 })?["text"]?.asString ?? ""
++                text = ChatServicePresentation.text("theme", facts.merging(["emoji": .string(emoji)]) { $1 }) ?? ""
+             case let .gift(gift, _):
+                 guard let gift = gift.unique else { break }
+                 text = ChatServicePresentation.text("giftTheme", ["author": .string(authorName), "incoming": .bool(authorId != accountPeerId),
+@@ -63,7 +63,7 @@ extension ServiceTextContext {
+         case .suggestedBirthday:
+             text = ChatServicePresentation.text("suggestedBirthday", facts.merging(["peer": .string(message.peers[message.id.peerId]?.compactDisplayTitle ?? "")]) { $1 }) ?? ""
+         case .copyProtectionToggle, .copyProtectionRequest:
+-            text = ChatServicePresentation.sharing(action, in: message, by: authorName, byAccount: authorId == accountPeerId, context: context)?["text"]?.asString ?? ""
++            text = ChatServicePresentation.plain(ChatServicePresentation.sharing(action, in: message, by: authorName, byAccount: authorId == accountPeerId, context: context)?["text"]) ?? ""
+         default:
+             break
+         }
