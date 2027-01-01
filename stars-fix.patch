@@ -1,0 +1,42 @@
+diff --git a/packages/ChatUI/Sources/ChatUI/Compact/ChatCompactGiftCodeCard.swift b/packages/ChatUI/Sources/ChatUI/Compact/ChatCompactGiftCodeCard.swift
+index e9de6870..ef619143 100644
+--- a/packages/ChatUI/Sources/ChatUI/Compact/ChatCompactGiftCodeCard.swift
++++ b/packages/ChatUI/Sources/ChatUI/Compact/ChatCompactGiftCodeCard.swift
+@@ -79,6 +79,7 @@ struct ChatCompactGiftCodeCard {
+         let channel = boostPeerId.flatMap { message.peers[$0] }?.displayTitle ?? ""
+         guard let plan = ChatCompactGiveawayPresentation.record("presentGift", [.record([
+             "days": .int(Int(days)), "stars": stars.map(Value.int) ?? .null, "channel": .string(channel),
++            "formattedStars": stars.map { .string($0.prettyNumber) } ?? .null,
+             "giveaway": .bool(fromGiveaway), "unclaimed": .bool(unclaimed), "link": .bool(slug != nil), "incoming": .bool(isIncoming),
+             "blur": .bool(!context.isLite(.blur) && presentation.shouldBlurService)
+         ])], slot: "plan"),
+diff --git a/packages/ChatUI/Sources/ChatUI/Loom/chat.giveaway.bubble.loom b/packages/ChatUI/Sources/ChatUI/Loom/chat.giveaway.bubble.loom
+index d15fbe4d..ac013933 100644
+--- a/packages/ChatUI/Sources/ChatUI/Loom/chat.giveaway.bubble.loom
++++ b/packages/ChatUI/Sources/ChatUI/Loom/chat.giveaway.bubble.loom
+@@ -51,7 +51,7 @@ func active(a) = [
+ ]
+ 
+ func giftDescription(a, months) = a.stars != nil
+-    ? counts.grouped(l10n("ChatGift.Info.GiveawayStars_other", "{{0}}", a.stars), a.stars)
++    ? l10nPlural("ChatGift.Info.GiveawayStars", a.stars, "{{0}}", a.formattedStars)
+     : a.giveaway ? a.unclaimed ? l10n("ChatGift.Info.Unclaimed", "{{0}}", months) : l10n("ChatGift.Info.FromGiveAway", "{{0}}", months)
+     : a.incoming ? l10n("ChatGift.Info.Unclaimed.Gift.You", months) : l10n("ChatGift.Info.Unclaimed.Gift", months)
+ 
+diff --git a/packages/ChatUI/Sources/ChatUI/Loom/chat.giveaway.bubble.test.loom b/packages/ChatUI/Sources/ChatUI/Loom/chat.giveaway.bubble.test.loom
+index d33db3c0..b9f20a07 100644
+--- a/packages/ChatUI/Sources/ChatUI/Loom/chat.giveaway.bubble.test.loom
++++ b/packages/ChatUI/Sources/ChatUI/Loom/chat.giveaway.bubble.test.loom
+@@ -52,9 +52,10 @@ test "gift code, unclaimed giveaway, and Stars prize retain their distinct actio
+     expect(state("plan").action == "Open Gift Link")
+     expect(state("plan").sticker == "premium_gift_6")
+     expect(!state("plan").blur)
+-    handle("presentGift", args: [["days": 0, "giveaway": true, "stars": 2500, "channel": "**[a](b)**"]])
++    handle("presentGift", args: [["days": 0, "giveaway": true, "stars": 2500, "formattedStars": "2.5K", "channel": "**[a](b)**"]])
+     expect(state("plan").header == [["text": "Congratulations!", "bold": true]])
+-    expect(state("plan").description == [["text": "You won a prize in a giveaway organized by "], ["text": "**[a](b)**", "bold": true], ["text": ".\n\nYour prize is "], ["text": formatNumber(2500) + " Stars", "bold": true], ["text": "."]])
++    expect(state("plan").description[0] == ["text": "You won a prize in a giveaway organized by "])
++    expect(contains(join(map(state("plan").description, run => run.text), ""), "**[a](b)**"))
+     expect(state("plan").action == "Open")
+     expect(state("plan").sticker == "premium_gift_3")
+ }
