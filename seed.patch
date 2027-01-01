@@ -1,0 +1,94 @@
+diff --git a/packages/TelegramHelpers/Sources/TelegramHelpers/OfflineAccountSeed.swift b/packages/TelegramHelpers/Sources/TelegramHelpers/OfflineAccountSeed.swift
+index 93249734..da0e4e72 100644
+--- a/packages/TelegramHelpers/Sources/TelegramHelpers/OfflineAccountSeed.swift
++++ b/packages/TelegramHelpers/Sources/TelegramHelpers/OfflineAccountSeed.swift
+@@ -256,10 +256,60 @@ public enum OfflineAccountSeed {
+         transaction.updatePeerCachedData(peerIds: [id]) { _, _ in CachedGroupData().withUpdatedAbout(about).withUpdatedParticipants(CachedGroupParticipants(participants: members, version: 0)) }
+     }
+ 
++    private static func populatePayments(transaction: EngineTestTransaction, timestamp: Int32) {
++        let picture = file(items[6], id: 9_104, mimeType: "application/x-tgsticker", size: 4_096, attributes: [.Sticker(displayText: "🎂", packReference: nil, maskData: nil), .FileName(fileName: "sticker.tgs")])
++        let plain = StarGift.generic(StarGift.Gift(id: 1, title: "Cupcake", file: picture, price: 50, convertStars: 42, availability: nil, soldOut: nil, flags: [], upgradeStars: nil, releasedBy: nil, perUserLimit: nil, lockedUntilDate: nil, auctionSlug: nil, auctionGiftsPerRound: nil, auctionStartDate: nil, upgradeVariantsCount: nil, background: nil))
++        let unique = StarGift.unique(StarGift.UniqueGift(id: 2, giftId: 1, title: "Plush **Pepe**", number: 12345, slug: "pepe-12345", owner: nil, attributes: [.model(name: "Pepe", file: picture, rarity: .rare, crafted: false), .backdrop(name: "Azure", id: 1, innerColor: 0x2d8bd4, outerColor: 0x1b4f80, patternColor: 0x3fa0f0, textColor: 0xffffff, rarity: .uncommon), .pattern(name: "Stars", file: picture, rarity: .permille(20))], availability: .init(issued: 10, total: 100), giftAddress: nil, resellAmounts: nil, resellForTonOnly: false, releasedBy: nil, valueAmount: nil, valueCurrency: nil, valueUsdAmount: nil, flags: [], themePeerId: nil, peerColor: nil, hostPeerId: nil, minOfferStars: nil, craftChancePermille: nil))
++        let stars = CurrencyAmount(amount: .init(value: 1500, nanos: 0), currency: .stars), ton = CurrencyAmount(amount: .init(value: 2_500_000_000, nanos: 0), currency: .ton)
++        func sent(upgrade: Int64? = nil, prepaid: Bool = false, sender: EnginePeer.Id? = nil) -> TelegramMediaActionType {
++            .starGift(gift: plain, convertStars: 42, text: nil, entities: nil, nameHidden: false, savedToProfile: false, converted: false, upgraded: false, canUpgrade: false, upgradeStars: upgrade, isRefunded: false, isPrepaidUpgrade: prepaid, upgradeMessageId: nil, peerId: nil, senderId: sender, savedId: nil, prepaidUpgradeHash: nil, giftMessageId: nil, upgradeSeparate: false, isAuctionAcquired: false, toPeerId: nil, number: nil)
++        }
++        func moved(upgrade: Bool = false, transfer: Bool = false, price: CurrencyAmount? = nil, offer: Bool = false) -> TelegramMediaActionType {
++            .starGiftUnique(gift: unique, isUpgrade: upgrade, isTransferred: transfer, savedToProfile: false, canExportDate: nil, transferStars: nil, isRefunded: false, isPrepaidUpgrade: false, peerId: nil, senderId: nil, savedId: nil, resaleAmount: price, canTransferDate: nil, canResaleDate: nil, dropOriginalDetailsStars: nil, assigned: false, fromOffer: offer, canCraftAt: nil, isCrafted: false, text: nil, entities: nil, nameHidden: false)
++        }
++        let script: [(EnginePeer.Id, TelegramMediaActionType)] = [
++            (selfId, .paymentSent(currency: "USD", totalAmount: 4200, invoiceSlug: nil, isRecurringInit: false, isRecurringUsed: true)),
++            (selfId, .paymentSent(currency: "XTR", totalAmount: 250, invoiceSlug: nil, isRecurringInit: true, isRecurringUsed: false)),
++            (secondFriendId, .paymentRefunded(peerId: secondFriendId, currency: "XTR", totalAmount: 250, payload: nil, transactionId: "1")),
++            (secondFriendId, .boostsApplied(boosts: 3)), (selfId, .paidMessagesRefunded(count: 2, stars: 20)), (secondFriendId, .paidMessagesPriceEdited(stars: 15, broadcastMessagesAllowed: false)),
++            (secondFriendId, .noPaidMessagesTokenUsed), (secondFriendId, .suggestedPostSuccess(amount: stars)), (secondFriendId, .suggestedPostApprovalStatus(status: .rejected(reason: .generic, comment: "**Not** {{0}} this week"))),
++            (selfId, .suggestedPostApprovalStatus(status: .approved(timestamp: 2_100_000_000, amount: ton))),
++            (secondFriendId, .gramTransfer(amount: 5_000_000_000, peerAddress: "", transactionId: "1", comment: nil, commentEncrypted: false)), (secondFriendId, .walletTonConnectRequest(flags: 4, sessionId: 1, expires: 0, topic: nil, traceId: nil, dappName: "**dapp**")),
++            (secondFriendId, .starGiftPurchaseOffer(gift: unique, amount: stars, expireDate: 1, isAccepted: false, isDeclined: false)), (selfId, .starGiftPurchaseOffer(gift: unique, amount: ton, expireDate: 1, isAccepted: true, isDeclined: false)),
++            (secondFriendId, .starGiftPurchaseOfferDeclined(gift: unique, amount: stars, hasExpired: false)), (selfId, .starGiftPurchaseOfferDeclined(gift: unique, amount: ton, hasExpired: true)),
++            (secondFriendId, .giftPremium(currency: "USD", amount: 1199, days: 90, cryptoCurrency: nil, cryptoAmount: nil, text: nil, entities: nil)), (secondFriendId, .giftStars(currency: "USD", amount: 499, count: 250, cryptoCurrency: nil, cryptoAmount: nil, transactionId: nil)),
++            (selfId, .giftTon(currency: "USD", amount: 499, cryptoCurrency: "TON", cryptoAmount: 2_500_000_000, transactionId: nil)),
++            (secondFriendId, sent()), (selfId, sent(upgrade: 25, prepaid: true)), (secondFriendId, sent(upgrade: 25, prepaid: true)), (selfId, sent(upgrade: 25, prepaid: true, sender: friendId)),
++            (secondFriendId, moved(price: stars)), (selfId, moved(price: ton)), (selfId, moved(price: stars, offer: true)), (secondFriendId, moved(upgrade: true)), (secondFriendId, moved(transfer: true)),
++            (secondFriendId, .giftCode(slug: "x", fromGiveaway: true, isUnclaimed: false, boostPeerId: secondFriendId, months: 90, currency: nil, amount: nil, cryptoCurrency: nil, cryptoAmount: nil, text: nil, entities: nil)),
++            (secondFriendId, .prizeStars(amount: 2500, isUnclaimed: true, boostPeerId: secondFriendId, transactionId: nil, giveawayMessageId: nil))
++        ]
++        var messages: [EngineTestStoreMessage] = []
++        for (index, line) in script.enumerated() {
++            let id = Int32(index + 1)
++            messages.append(EngineTestStoreMessage(id: EngineMessage.Id(peerId: secondFriendId, namespace: Namespaces.Message.Cloud, id: id), customStableId: nil, globallyUniqueId: nil, groupingKey: nil,
++                                         threadId: nil, timestamp: timestamp - 1800 + id * 10, flags: line.0 == selfId ? [] : [.Incoming], tags: [],
++                                         globalTags: [], localTags: [], forwardInfo: nil, authorId: line.0, text: "", attributes: [], media: [TelegramMediaAction(action: line.1)]))
++        }
++        let _ = transaction.addMessages(messages, location: .UpperHistoryBlock)
++        transaction.updatePeerChatListInclusion(secondFriendId, inclusion: .ifHasMessagesOrOneOf(groupId: .root, pinningIndex: nil, minTimestamp: nil))
++        transaction.closeHistoryRange(peerId: secondFriendId, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... Int32.max)
++    }
++
+     private static func populateGroup(transaction: EngineTestTransaction, timestamp: Int32) {
+-        transaction.updatePeersInternal([user(secondFriendId, "Bob", "Marley")], update: { _, updated in updated })
++        transaction.updatePeersInternal([user(secondFriendId, "**[a](b)**", "")], update: { _, updated in updated })
+         group(groupId, title: "Lab Group", about: "Everybody who works in the lab", created: timestamp - 7200, transaction: transaction, timestamp: timestamp)
+         transaction.replaceContactPeerIds([friendId, secondFriendId])
++        transaction.updatePeerCachedData(peerIds: [secondFriendId]) { _, _ in CachedUserData().withUpdatedBusinessIntro(TelegramBusinessIntro(title: "Welcome", text: "Ask me anything", stickerFile: nil)) }
++        populatePayments(transaction: transaction, timestamp: timestamp)
++        for (index, flags) in [BotUserInfoFlags.hasWebApp, [.hasWebApp, .canEdit]].enumerated() {
++            let id = EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: ._internalFromInt64Value(7_770_010 + Int64(index)))
++            transaction.updatePeersInternal([TelegramUser(id: id, accessHash: .personal(1), firstName: index == 0 ? "Helper Bot" : "My Bot", lastName: nil, username: index == 0 ? "helperbot" : "mylabbot", phone: nil, photo: [], botInfo: BotUserInfo(flags: flags, inlinePlaceholder: nil), restrictionInfo: nil, flags: [], emojiStatus: nil, usernames: [], storiesHidden: nil, nameColor: nil, backgroundEmojiId: nil, profileColor: nil, profileBackgroundEmojiId: nil, subscriberCount: nil, verificationIconFileId: nil)]) { $1 }
++            transaction.updatePeerCachedData(peerIds: [id]) { _, _ in CachedUserData().withUpdatedAbout("Helps in the lab") }
++            transaction.updatePeerChatListInclusion(id, inclusion: .ifHasMessagesOrOneOf(groupId: .root, pinningIndex: nil, minTimestamp: nil))
++            let _ = transaction.addMessages([EngineTestStoreMessage(id: EngineMessage.Id(peerId: id, namespace: Namespaces.Message.Cloud, id: 1), customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: nil, timestamp: timestamp - 5000 - Int32(index), flags: [.Incoming], tags: [], globalTags: [], localTags: [], forwardInfo: nil, authorId: id, text: "Hello", attributes: [], media: [])], location: .UpperHistoryBlock)
++            transaction.closeHistoryRange(peerId: id, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... Int32.max)
++        }
+         transaction.updatePeerCachedData(peerIds: [friendId]) { _, _ in CachedUserData().withUpdatedAbout("Keeps the rig calibrated") }
+         let voice = file(voiceItem, mimeType: "audio/ogg", size: 4_096,
+                             attributes: [.Audio(isVoice: true, duration: 7, title: nil, performer: nil, waveform: waveform)])
+@@ -281,7 +331,26 @@ public enum OfflineAccountSeed {
+             (secondFriendId, "Nice, see you soon", nil, []),
+             (selfId, "", sticker, []),
+             (selfId, "", round, [.voiceOrInstantVideo]),
+-            (selfId, "", contact, [])
++            (selfId, "", contact, []),
++            (secondFriendId, "", TelegramMediaAction(action: .titleUpdated(title: "**[a](b)** {{1}}")), []),
++            (secondFriendId, "", TelegramMediaAction(action: .addedMembers(peerIds: [friendId, selfId])), []),
++            (selfId, "", TelegramMediaAction(action: .removedMembers(peerIds: [secondFriendId])), []),
++            (secondFriendId, "", TelegramMediaAction(action: .joinedByLink(inviter: friendId)), []),
++            (secondFriendId, "", TelegramMediaAction(action: .groupCreatorChange(.init(kind: .pending, targetPeerId: friendId))), []),
++            (secondFriendId, "", TelegramMediaAction(action: .historyScreenshot), []),
++            (secondFriendId, "", TelegramMediaAction(action: .messageAutoremoveTimeoutUpdated(period: 86400, autoSettingSource: secondFriendId)), []),
++            (secondFriendId, "", TelegramMediaAction(action: .geoProximityReached(from: secondFriendId, to: friendId, distance: 20)), []),
++            (secondFriendId, "", TelegramMediaAction(action: .setChatTheme(chatTheme: .emoticon("🌙"))), []),
++            (secondFriendId, "", TelegramMediaAction(action: .pinnedMessageUpdated), []),
++            (secondFriendId, "", TelegramMediaAction(action: .topicEdited(components: [.title("**Rig** notes")])), []),
++            (secondFriendId, "", TelegramMediaAction(action: .suggestedBirthday(TelegramBirthday(day: 3, month: 5, year: 1990))), []),
++            (secondFriendId, "", TelegramMediaAction(action: .pollOptionAppended(TelegramMediaPollOption(text: "**Tea**", entities: [], opaqueIdentifier: Data([1]), date: nil, addedBy: nil))), []),
++            (secondFriendId, "", TelegramMediaAction(action: .copyProtectionToggle(previousValue: false, newValue: true)), []),
++            (selfId, "", TelegramMediaAction(action: .requestedPeer(buttonId: 0, peerIds: [secondFriendId, friendId])), []),
++            (secondFriendId, "", TelegramMediaAction(action: .managedBotCreated(botId: friendId)), []),
++            (secondFriendId, "", TelegramMediaAction(action: .groupPhoneCall(callId: 1, accessHash: 1, scheduleDate: nil, duration: nil)), []),
++            (secondFriendId, "", TelegramMediaAction(action: .paymentSent(currency: "USD", totalAmount: 4200, invoiceSlug: nil, isRecurringInit: false, isRecurringUsed: false)), []),
++            (secondFriendId, "", TelegramMediaAction(action: .giveawayResults(winners: 3, unclaimed: 2, stars: true)), [])
+         ]
+         let reactions = ReactionsMessageAttribute(canViewList: false, isTags: false, reactions: [
+             MessageReaction(value: .builtin("👍"), count: 3, chosenOrder: nil), MessageReaction(value: .builtin("🔥"), count: 1, chosenOrder: 0)
