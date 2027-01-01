@@ -1,0 +1,81 @@
+name: Telegram new engine tests, the rest
+on:
+  push:
+    branches: [ci/telegram-pin-tests2]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: telegram-pin-tests2
+  cancel-in-progress: true
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [before, after]
+        packages: [ChatUI, FeatureScreensUI, ImageCanvasUI, InputTextView, EntertainmentUI]
+    env:
+      COMMIT: ${{ matrix.part == 'before' && 'a48ed7b69d4e5c42ba5df007f7db48fc3493a611' || 'f76b094c14de11bea3a88d2292363841ed4e9ae6' }}
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: url.https://github.com/.insteadOf
+      GIT_CONFIG_VALUE_0: "git@github.com:"
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - uses: actions/checkout@v4
+      - name: Room on the disk
+        run: |
+          df -h / /mnt || true
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell /usr/local/share/chromium
+          sudo docker image prune -af > /dev/null || true
+          df -h /; free -g; nproc
+      - name: Packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq ca-certificates curl git python3 clang-18 lld-18 llvm-18 cmake ninja-build meson nasm gperf make patch perl pkg-config gcc \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev \
+            libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev \
+            libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwebkit2gtk-4.1-dev \
+            fonts-dejavu-core fonts-noto-core libxtst6 mesa-vulkan-drivers xvfb xdotool imagemagick dbus-x11 openbox zstd > /dev/null
+          rustup update stable --no-self-update
+          sudo mkdir -p /opt/swift
+          curl -sSf https://download.swift.org/swift-6.4.4-release/ubuntu2404/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-ubuntu24.04.tar.gz | sudo tar xz --strip-components=1 -C /opt/swift
+          echo /opt/swift/usr/bin >> "$GITHUB_PATH"
+          /opt/swift/usr/bin/swift --version
+      - name: Sources
+        run: |
+          mkdir -p ~/work-app && cd ~/work-app
+          git clone -q --filter=blob:none --branch loom https://github.com/TelegramMessenger/telegram-macos.git
+          cd telegram-macos
+          git checkout -q $COMMIT
+          git submodule update -q --init -- packages/Loom third-party/widget-sandbox submodules/tlottie submodules/tinyasr submodules/libprisma submodules/tg_owt submodules/tgcalls
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios submodule update -q --init -- third-party/mtproto-engine third-party/td/td
+          git log -1 --format='APP %H %cI %s'
+          git -C packages/Loom log -1 --format='LOOM %H %cI'
+          git -C submodules/telegram-ios log -1 --format='ENGINE %H %cI'
+          du -sh . ; df -h /
+      - name: Engine
+        working-directory: /home/runner/work-app/telegram-macos
+        run: |
+          time python3 -B tools/engine/stage.py ../telegram-engine 2>&1 | tail -40
+          exit ${PIPESTATUS[0]}
+      - name: Tests
+        working-directory: /home/runner/work-app/telegram-macos
+        run: |
+          python3 -B - <<'PY'
+          import os, pathlib, sys
+          sys.path.insert(0, "packages/TelegramHost"); sys.argv = ["build.py"]
+          import build
+          engine = (pathlib.Path.cwd() / "../telegram-engine").resolve()
+          env = os.environ | build.variables(engine, native_library=build.engine_library(engine, 4))
+          (pathlib.Path.home() / "env.sh").write_text("".join(f"export {k}='{v}'\n" for k, v in env.items() if k not in os.environ))
+          PY
+          cargo fetch --locked --manifest-path rust/app/Cargo.toml && bash rust/app/build.sh && ls -la rust/app/build
+          . ~/env.sh; export TELEGRAM_RUST_STANDALONE=1
+          python3 -B $GITHUB_WORKSPACE/pin-tests.py ${{ matrix.packages }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "pin-tests-${{ matrix.part }}-${{ strategy.job-index }}", path: "~/results", retention-days: 5, if-no-files-found: ignore}
