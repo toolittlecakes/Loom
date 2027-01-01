@@ -1,0 +1,147 @@
+diff --git a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ChatListPreviewText.swift b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ChatListPreviewText.swift
+index 64cd882c..ac9da192 100644
+--- a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ChatListPreviewText.swift
++++ b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ChatListPreviewText.swift
+@@ -143,19 +143,6 @@ public struct ChatListPreviewText: Equatable {
+         }
+     }
+ 
+-    mutating func removeBoldMarkers() {
+-        let source = text as NSString
+-        var markers: [(range: NSRange, text: String)] = []
+-        var cursor = 0
+-        while cursor < source.length {
+-            let marker = source.range(of: "**", options: [], range: NSRange(cursor..<source.length))
+-            guard marker.location != NSNotFound else { break }
+-            markers.append((marker, ""))
+-            cursor = marker.upperBound
+-        }
+-        replace(markers.reversed(), inherits: false)
+-    }
+-
+     mutating func insertIcon(_ name: String, for symbol: String) {
+         let range = (text as NSString).range(of: symbol)
+         guard range.location != NSNotFound else { return }
+@@ -342,9 +329,8 @@ public func chatListPreviewText(accountPeerId: EnginePeer.Id, context: (any Acco
+         }
+     } else if let action = actionMedia {
+         let service = serviceMessageText(message, accountPeerId: accountPeerId, context: context, isReplied: isReplied)
+-        let gramTransferText = isReplied || folder ? nil : incomingGramTransferPreviewText(message, accountPeerId: accountPeerId, includeDiamond: notifications)
++        let gramTransferText = isReplied || folder ? nil : LocalizedArguments.withoutMarks { incomingGramTransferPreviewText(message, accountPeerId: accountPeerId, includeDiamond: notifications) }
+         result = ChatListPreviewText(gramTransferText ?? service.0)
+-        result.removeBoldMarkers()
+         if !notifications, !folder, !applyUserName, result.length > 0 {
+             result.mark(NSRange(location: 0, length: result.length), .service)
+         }
+diff --git a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceMessageText.swift b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceMessageText.swift
+index 40dbde0a..67a2aba4 100644
+--- a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceMessageText.swift
++++ b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceMessageText.swift
+@@ -1,5 +1,6 @@
+ import TelegramCore
+ import CurrencyFormat
++import Localization
+ import TelegramContext
+ import TelegramTheme
+ import TelegramUtils
+@@ -81,6 +82,6 @@ func serviceMessageText(_ message: EngineRawMessage, accountPeerId: EnginePeer.I
+         }
+     }
+     let context = ServiceTextContext(message: message, peer: peer, accountPeerId: accountPeerId, authorId: message.author?.id, authorName: authorName, isReplied: isReplied, context: context)
+-    let (text, entities) = context.text(for: action.action)
++    let (text, entities) = LocalizedArguments.withoutMarks { context.text(for: action.action) }
+     return (text, entities, [:])
+ }
+diff --git a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceText/TopicServiceText.swift b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceText/TopicServiceText.swift
+index bfebf105..efe5cb06 100644
+--- a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceText/TopicServiceText.swift
++++ b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceText/TopicServiceText.swift
+@@ -8,7 +8,7 @@ func forumTopicServiceText(
+     func withIcon(_ id: Int64, beside name: String, _ format: (String) -> String) -> (String, [MessageTextEntity]) {
+         let marker = "~~\(id)~~"
+         let token = name == marker ? "\u{fffc}" : marker
+-        let recorder = LocalizedTextRecorder(value: token)
++        let recorder = LocalizedTextRecorder(value: token, dropsMarks: true)
+         let text = LocalizedArguments.record(recorder) { format(token) }
+         guard let range = recorder.range(in: text) else { return (text, []) }
+         let result = token == marker ? text : format(marker)
+diff --git a/packages/ChatModeTypes/Tests/ChatModeTypesTests/MessageTextUtils/ChatListTextTests.swift b/packages/ChatModeTypes/Tests/ChatModeTypesTests/MessageTextUtils/ChatListTextTests.swift
+index 00038ea1..22dec303 100644
+--- a/packages/ChatModeTypes/Tests/ChatModeTypesTests/MessageTextUtils/ChatListTextTests.swift
++++ b/packages/ChatModeTypes/Tests/ChatModeTypesTests/MessageTextUtils/ChatListTextTests.swift
+@@ -165,13 +165,29 @@ final class ChatListTextTests: XCTestCase {
+         }
+     }
+ 
+-    func testRemovingMarkersKeepsOneStyleAndMovesRTLText() {
+-        var preview = ChatListPreviewText("👩🏽‍💻**שלום**!", style: .italic)
+-        preview.mark(NSRange(location: 9, length: 4), .strike)
+-        preview.removeBoldMarkers()
+-        XCTAssertEqual(preview.text, "👩🏽‍💻שלום!")
+-        XCTAssertEqual(preview.marks, [.init(location: 0, length: 12, style: .italic),
+-                                      .init(location: 7, length: 4, style: .strike)])
++    func testServiceLinesDropTheMarksOfTheTranslationAndKeepTheOnesOfAName() {
++        MessageTextTestFixtures.applyStrings([
++            .string(key: "Chat.Service.Group.TookScreenshot", value: "**%1$@** took a **screenshot"),
++            .string(key: "Chat.Service.Group.TopicCreated.Icon", value: "**Topic** %1$@ %2$@"),
++            .string(key: "Chat.Service.GramTransferIncoming", value: "**sent** you %1$@"),
++        ])
++        defer { MessageTextTestFixtures.applyStrings([]) }
++        let me = MessageTextTestFixtures.user(id: 1, firstName: "Alex")
++        for name in ["Ada", "**[a](b)**", "**", "{{0}}", "שלום"] {
++            let person = MessageTextTestFixtures.user(id: 2, firstName: name)
++            func line(_ action: TelegramMediaActionType, replied: Bool = false, notification: Bool = false) -> String {
++                let message = MessageTextTestFixtures.message(peerId: person.id, flags: [.Incoming], author: person, media: [TelegramMediaAction(action: action)],
++                                                              peers: EngineSimpleDictionary([person.id: person]))
++                return chatListPreviewText(accountPeerId: me.id, for: message, isReplied: replied, notifications: notification).text
++            }
++            for (replied, notification) in [(false, false), (true, false), (false, true)] {
++                XCTAssertEqual(line(.historyScreenshot, replied: replied, notification: notification), name + " took a screenshot")
++            }
++            XCTAssertTrue(line(.gramTransfer(amount: 5_000_000_000, peerAddress: "", transactionId: "", comment: nil, commentEncrypted: false, onrampProviderName: nil)).hasPrefix("sent you "))
++            let topic = forumTopicServiceText(.topicCreated(title: name, iconColor: 0, iconFileId: 7), authorName: "", authoredByAccount: false)
++            XCTAssertEqual(topic.text, "Topic ~~7~~ " + name)
++            XCTAssertEqual(topic.entities.map(\.range), [6 ..< 11])
++        }
+     }
+ 
+     func testPreviewPrefixKeepsStyleAndEmojiWhenDroppingExcessAccents() {
+diff --git a/packages/Localization/Sources/Localization/LocalizableExtension.swift b/packages/Localization/Sources/Localization/LocalizableExtension.swift
+index 1816d933..bc1d94a9 100644
+--- a/packages/Localization/Sources/Localization/LocalizableExtension.swift
++++ b/packages/Localization/Sources/Localization/LocalizableExtension.swift
+@@ -140,18 +140,21 @@ public func translate(
+     ) ?? "UndefinedKey"
+ 
+     let capture = LocalizedArguments.active
+-    let result = applyArguments(format, args, capture: capture)
++    let plain = capture?.dropsMarks == true ? format.replacingOccurrences(of: "**", with: "") : format
++    let result = applyArguments(plain, args, capture: capture)
+     capture?.remember(result)
+     return result
+ }
+ 
+ public final class LocalizedTextRecorder {
+     let value: String
++    let dropsMarks: Bool
+     var range: NSRange?
+     private var entries: [(text: String, range: NSRange)] = []
+ 
+-    public init(value: String) {
++    public init(value: String, dropsMarks: Bool = false) {
+         self.value = value
++        self.dropsMarks = dropsMarks
+     }
+ 
+     func remember(_ text: String) {
+@@ -186,6 +189,10 @@ public final class LocalizedTextRecorder {
+ }
+ 
+ public enum LocalizedArguments {
++    public static func withoutMarks<T>(_ body: () -> T) -> T {
++        record(LocalizedTextRecorder(value: "", dropsMarks: true), body)
++    }
++
+     #if os(Windows)
+     @TaskLocal static var active: LocalizedTextRecorder?
+ 
