@@ -1,0 +1,38 @@
+name: Telegram markdown walk
+on:
+  push:
+    branches: [ci/telegram-pay-walk]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: {part: [service], build: [before]}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Packages
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          sudo apt-get update -q
+          sudo apt-get install -yq libwebkit2gtk-4.1-0 libpulse0 libpipewire-0.3-0 libasound2t64 libgbm1 libxkbcommon-x11-0 libxtst6 mesa-vulkan-drivers xvfb xdotool imagemagick dbus-x11 openbox pulseaudio pulseaudio-utils zstd fonts-dejavu-core fonts-noto-core xclip > /dev/null
+          sudo mkdir -p /opt/swift
+          curl -sSf https://download.swift.org/swift-6.4.4-release/ubuntu2404/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-ubuntu24.04.tar.gz | sudo tar xz --strip-components=1 -C /opt/swift
+          echo /opt/swift/usr/bin >> "$GITHUB_PATH"
+      - name: The build
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          cd ~ && gh run download $(cat $GITHUB_WORKSPACE/build-id) -R $GITHUB_REPOSITORY -n work-app-${{ matrix.build }} -D pack
+          zstd -dc pack/work-app.tar.zst | tar x && rm -r pack
+          ls work-app/telegram-macos/packages/TelegramHost/.build/debug/Telegram
+      - name: Look
+        run: |
+          mkdir -p ~/shots
+          pulseaudio --start --exit-idle-time=-1; pactl load-module module-null-sink sink_name=quiet; pactl load-module module-remap-source master=quiet.monitor source_name=mic source_properties=device.description=Mic; pactl set-default-source mic; pactl list short sources; pactl info | grep Default
+          xvfb-run -a -s "-screen 0 1400x900x24" dbus-run-session python3 $GITHUB_WORKSPACE/look.py ${{ matrix.part }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "look-${{ matrix.build }}-${{ matrix.part }}", path: ~/shots, retention-days: 5}
