@@ -1,0 +1,26 @@
+name: Markdown template
+on: push
+permissions: {contents: read}
+jobs:
+  rust:
+    runs-on: ${{ matrix.os }}
+    strategy: {fail-fast: false, matrix: {os: [ubuntu-latest, macos-latest, windows-latest]}}
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: |
+          [ $RUNNER_OS = Linux ] && sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config mesa-vulkan-drivers libegl1 libgl1-mesa-dri > /dev/null
+          [ $RUNNER_OS = macOS ] && { xcrun -f metal || xcodebuild -downloadComponent MetalToolchain; }
+          rustup update stable --no-self-update; rustup component add clippy rustfmt
+          cd rust; s=0; cargo test --locked -p loom-text-tools > ~/r.log 2>&1 || s=1; cargo test --locked -p loom-bridge markdown >> ~/r.log 2>&1 || s=1
+          grep -E "^test result" ~/r.log | awk '{p+=$4;f+=$6}END{print "SUM passed",p,"failed",f}'; grep -A6 -E "FAILED|^error|never used|unused" ~/r.log | head -60; exit $s
+  swift:
+    runs-on: ubuntu-24.04
+    env: {LOOM_PORTABLE: "1"}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo mkdir -p /opt/swift; curl -sSf https://download.swift.org/swift-6.4.4-release/ubuntu2404/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-ubuntu24.04.tar.gz | sudo tar xz --strip-components=1 -C /opt/swift; echo /opt/swift/usr/bin >> "$GITHUB_PATH"
+      - run: |
+          set +e; rustup update stable --no-self-update; bash Scripts/build-rust.sh > ~/rust.log 2>&1 || tail -30 ~/rust.log
+          swift test --filter "Markdown|RichSpan|Label" > ~/t.log 2>&1; s=$?; echo RESULT $s; grep -aE "^Test Case.*(passed|failed)" ~/t.log | grep -oE "passed|failed" | sort | uniq -c; grep -aE "error:|undefined|Fatal|Test Case.*failed" ~/t.log | cut -c1-600; python3 tools/lint-bridges; exit $s
