@@ -1,0 +1,13 @@
+diff --git a/packages/CallsMediaIsolation/Sources/CallMediaServer/CallMediaServer.swift b/packages/CallsMediaIsolation/Sources/CallMediaServer/CallMediaServer.swift
+index 49820f30..68bed820 100644
+--- a/packages/CallsMediaIsolation/Sources/CallMediaServer/CallMediaServer.swift
++++ b/packages/CallsMediaIsolation/Sources/CallMediaServer/CallMediaServer.swift
+@@ -14,7 +14,7 @@ public enum CallMediaServer {
+                 message.reply?(answer)
+             }, onEnd: { call_media_close(decoder) })
+         }
+-        ProcessIsolatedHelper.run(media.helper, prepare: call_media_prepare, channels: host) { _, _ in .failure(.unsupportedInput) }
++        ProcessIsolatedHelper.run(media == .audio ? .callAudio : .callVideo, prepare: call_media_prepare, channels: host) { _, _ in .failure(.unsupportedInput) }
+     }
+ 
+     private static func answer(of decoder: CallMediaID, to question: Data) -> Data? {
