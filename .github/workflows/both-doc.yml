@@ -1,0 +1,52 @@
+name: Telegram captions
+on:
+  push:
+    branches: [ci/telegram-both-doc]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: telegram-both-doc
+  cancel-in-progress: true
+jobs:
+  documents:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env: {DEBIAN_FRONTEND: noninteractive}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Packages
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo apt-get update -q
+          sudo apt-get install -yq ca-certificates curl git python3 clang-18 lld-18 llvm-18 cmake ninja-build meson nasm gperf make patch perl pkg-config gcc \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev \
+            libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev \
+            libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwebkit2gtk-4.1-dev zstd > /dev/null
+          rustup update stable --no-self-update
+          sudo mkdir -p /opt/swift
+          curl -sSf https://download.swift.org/swift-6.4.4-release/ubuntu2404/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-ubuntu24.04.tar.gz | sudo tar xz --strip-components=1 -C /opt/swift
+          echo /opt/swift/usr/bin >> "$GITHUB_PATH"
+      - name: The build
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          cd ~ && gh run download 53121208515 -R $GITHUB_REPOSITORY -n work-app-after -D pack
+          zstd -dc pack/work-app.tar.zst | tar x && rm -r pack
+      - name: Tests
+        working-directory: /home/runner/work-app/telegram-macos
+        run: |
+          sudo apt-get install -yq xvfb dbus-x11 mesa-vulkan-drivers > /dev/null
+          python3 -B - <<'PY'
+          import os, pathlib, subprocess, sys
+          sys.path.insert(0, "packages/TelegramHost"); sys.argv = ["build.py"]
+          import build
+          engine = (pathlib.Path.cwd() / "../telegram-engine").resolve()
+          env = os.environ | build.variables(engine, native_library=build.engine_library(engine, 4))
+          (pathlib.Path.home() / "env.sh").write_text("".join(f"export {k}='{v}'\n" for k, v in env.items() if k not in os.environ))
+          PY
+          set +e; . ~/env.sh; export TELEGRAM_RUST_STANDALONE=1
+          git apply $GITHUB_WORKSPACE/list-both.patch && git diff --stat | tail -3
+          M=packages/ChatModeTypes/Sources/ChatModeTypes/Loom; C=packages/ChatUI/Sources/ChatUI/Loom
+          for f in $M/chat.service.presentation; do echo "== $f"; tools/loom/loom check $f.loom 2>&1 | grep -i "error" | tail -5; timeout 900 tools/loom/loom test $f.loom 2>&1 | grep -v "no answer given" | sed 's#.*/Loom/##' | cut -c1-2500 | grep -v "^ \|^$\|^warning\|^\.\.\." | tail -40; done
+          rm -f $(grep -l ArticleTestCase packages/ChatMessageContent/Tests/ChatMessageContentTests/*.swift)
+          for p in ChatModeTypes ChatMessageContent Localization; do xvfb-run -a -s "-screen 0 1400x900x24" dbus-run-session swift test --manifest-cache none --package-path packages/$p --scratch-path ~/t-$p --jobs 4 -Xswiftc -use-ld=lld -Xlinker -z -Xlinker nostart-stop-gc -Xlinker -lfreetype -Xlinker -lfontconfig > ~/$p.log 2>&1; echo "TESTS $p EXIT $?"; grep -oE "Test Case '[^']+' (passed|failed)" ~/$p.log | sort -u | cut -d"'" -f3 | sort | uniq -c; grep -E "^Test Case .* failed|error:" ~/$p.log | sort -u | cut -c1-400 | head -30; done
