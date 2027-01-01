@@ -1,0 +1,2300 @@
+diff --git a/packages/ChatCore/Sources/ChatCore/ChatServicePayloads.swift b/packages/ChatCore/Sources/ChatCore/ChatServicePayloads.swift
+index 40eb2bf8..9f306fd0 100644
+--- a/packages/ChatCore/Sources/ChatCore/ChatServicePayloads.swift
++++ b/packages/ChatCore/Sources/ChatCore/ChatServicePayloads.swift
+@@ -94,7 +94,7 @@ public enum ChatServicePayloads {
+                 let color = theme.chatServiceItemTextColor, tableWidth: CGFloat = 140
+                 func text(_ key: String) -> String { plan?[key]?.asString ?? "" }
+                 self.init(
+-                    header: ChatTextComposer(boldMarked: text("title"), color: color, font: .medium(.text), bold: .medium(.text)).label,
++                    header: LoomCoreTextBackend.Label(text("title"), font: .medium(.text), color: color.cgColor),
+                     headerAlignment: .center,
+                     attributes: ["price", "time"].map { key in
+                         .init(name: LoomCoreTextBackend.Label(text(key), font: .normal(.text), color: color.withAlphaComponent(0.7).cgColor),
+diff --git a/packages/ChatMessageContent/Sources/ChatMessageContent/ChatServiceContent+Gifts.swift b/packages/ChatMessageContent/Sources/ChatMessageContent/ChatServiceContent+Gifts.swift
+index c707be7a..5fd62d8b 100644
+--- a/packages/ChatMessageContent/Sources/ChatMessageContent/ChatServiceContent+Gifts.swift
++++ b/packages/ChatMessageContent/Sources/ChatMessageContent/ChatServiceContent+Gifts.swift
+@@ -76,15 +76,10 @@ extension ChatServiceContent {
+             
+             self.giftData = .init(from: authorId ?? message.id.peerId, to: toPeer?.id ?? message.id.peerId, text: header, info: info.flatMap { $0.string.isEmpty ? nil : $0 }, infoLineLimit: 4, source: .starGift(amount: isIncoming ? gift.price : -gift.price, date: message.timestamp, from: senderId.flatMap { message.peers[$0].flatMap(EnginePeer.init)} ?? message.author.flatMap { .init($0) }, to: toPeer, details: details), ribbon: ribbon, uniqueAttributes: nil, giftMessage: nil, authorTitle: authorTitle, author: authorPeer, isPrepaidUpgrade: (upgradeStars ?? 0) > 0 && !upgraded, spoilersRevealed: spoilersRevealed)
+             
+-            let text = genericStarGiftServiceText(
+-                EngineMessage(message), authorName: authorName, accountPeerId: context.peerId, authoredByAccount: authorId == context.peerId,
+-                price: gift.price, upgradeStars: upgradeStars, prepaid: isPrepaidUpgrade, upgradeSeparate: upgradeSeparate,
+-                auctionAcquired: auctionAcquired, senderId: senderId, peerId: peerId, style: .chat(recipient: toPeer)
+-            )
+-            let _ =  composer.append(string: text, color: grayTextColor, font: LoomFont.normal(theme.fontSize))
+-            composer.detectBoldColorInString(with: .medium(theme.fontSize))
+-            
+-            linkAuthorName()
++            append(ChatServicePresentation.starGift(
++                EngineMessage(message), authorName: authorName, accountPeerId: context.peerId, price: gift.price, upgradeStars: upgradeStars, prepaid: isPrepaidUpgrade,
++                upgradeSeparate: upgradeSeparate, auctionAcquired: auctionAcquired, senderId: senderId, peerId: peerId, chat: true, recipient: toPeer
++            ))
+         case let .starGiftUnique(gift, isUpgrade, isTransferred, savedToProfile, canExportDate, transferStars, refunded, isPrepaidUpgrade, _, senderId, saverId, resaleAmount, canTransferDate, canResaleDate, dropOriginalDetailsStars, assigned, fromOffer, canCraftAt, isCrafted, giftText, giftEntities, nameHidden):
+ 
+ 
+@@ -100,40 +95,22 @@ extension ChatServiceContent {
+                     ? (explicitSender ?? context.myPeer)
+                     : (explicitSender ?? message.author)
+                 let senderPeer = sender.flatMap(EnginePeer.init)
+-                var text: String = ""
+                 if let messagePeer = message.peers[message.id.peerId] {
+-                    let peerName = senderId.flatMap { message.peers[$0]?.displayTitle } ?? messagePeer.compactDisplayTitle
+-                    let byAccount = message.author?.id == context.account.peerId
+-                    if isCrafted {
+-                        text = L.chatService.craftedUniqueCollectible
+-                    } else if let resaleAmount {
+-                        let giftString = "\(gift.title) #\(gift.number)"
+-
+-                        if isSavedOnchainPurchase || isDirectOnchainGift {
+-                            let price = walletGramsUnitText(formatTonAmountText(resaleAmount.amount.value, maxDecimalPositions: nil))
+-                            text = isSavedOnchainPurchase ? L.notification.starsGiftBoughtForYouself(price) : isIncoming
+-                                ? L.chat.serviceResale(sender?.displayTitle ?? peerName, giftString, price) : L.chat.serviceResaleYou(giftString, price, messagePeer.compactDisplayTitle)
+-                        } else if fromOffer {
+-                            text = (byAccount ? L.chat.serviceOfferSoldGift : L.chat.serviceOfferBoughtGift)(giftString, peerName, resaleAmount.fullyFormatted)
+-                        } else if byAccount {
+-                            text = message.id.peerId == context.account.peerId ? L.notification.starsGiftBoughtForYouself(resaleAmount.fullyFormatted) : L.chat.serviceResaleYou(giftString, resaleAmount.fullyFormatted, peerName)
+-                        } else {
+-                            text = L.chat.serviceResale(peerName, giftString, resaleAmount.fullyFormatted)
+-                        }
+-                    } else if isUpgrade {
+-                        text = uniqueGiftUpgradeServiceText(peerName: peerName, authoredByAccount: byAccount, isPrepaid: isPrepaidUpgrade, hasSender: senderId != nil)
+-                    } else if isSavedAssignment {
+-                        let number = gift.number > 9999 ? gift.number.formattedWithSeparator : "\(gift.number)"
+-                        text = L.notification.starsGiftAssigned("**\(gift.title) #\(number)**")
+-                    } else if isTransferred {
+-                        text = uniqueGiftTransferServiceText(peerName: peerName, authoredByAccount: byAccount)
++                    let byAccount = isDirectOnchainGift ? !isIncoming : message.author?.id == context.account.peerId
++                    let named = isDirectOnchainGift ? (isIncoming ? sender : nil) : explicitSender
++                    let price = resaleAmount.map { amount in
++                        isSavedOnchainPurchase || isDirectOnchainGift ? walletGramsUnitText(formatTonAmountText(amount.amount.value, maxDecimalPositions: nil)) : amount.fullyFormatted
+                     }
++                    let number = price == nil && gift.number > 9999 ? gift.number.formattedWithSeparator : "\(gift.number)"
++                    append(ChatServicePresentation.resolve("uniqueGift", [
++                        "name": .string(named?.displayTitle ?? messagePeer.compactDisplayTitle), "named": .bool((named ?? messagePeer).id == authorId),
++                        "gift": .string("\(gift.title) #\(number)"), "price": price.map(Value.string) ?? .null, "byAccount": .bool(byAccount),
++                        "bought": .bool(isSavedOnchainPurchase || (byAccount && !fromOffer && message.id.peerId == context.account.peerId)), "offer": .bool(fromOffer),
++                        "crafted": .bool(isCrafted), "upgrade": .bool(isUpgrade), "prepaid": .bool(isPrepaidUpgrade), "sent": .bool(senderId != nil),
++                        "assigned": .bool(isSavedAssignment), "transferred": .bool(isTransferred)
++                    ]))
+                 }
+-                
+-                
+-                appendLinkingAuthor(text, color: grayTextColor, font: LoomFont.normal(theme.fontSize))
+-                composer.detectBoldColorInString(with: .medium(.text))
+-                
++
+                 let details = Star_TransactionPurpose.GiftDetails(
+                     gift: .unique(gift),
+                     text: giftText,
+@@ -212,7 +189,7 @@ extension ChatServiceContent {
+                 self.giftData = .init(from: authorId ?? message.id.peerId, to: message.id.peerId, text: header, info: info, infoLineLimit: 4, source: .starGift(amount: 0, date: message.timestamp, from: senderId.flatMap { message.peers[$0].flatMap(EnginePeer.init)} ?? message.author.flatMap { .init($0) }, to: toPeer, details: details), ribbon: nil, uniqueAttributes: nil, giftMessage: nil, authorTitle: authorTitle, author: authorPeer, isPrepaidUpgrade: false)
+             }
+         case .starGiftPurchaseOffer, .starGiftPurchaseOfferDeclined:
+-            composer.append(string: serviceMessageText(message, context: context).0, color: grayTextColor, font: .normal(.text))
++            append(ChatServicePresentation.giftOffer(action, in: message, byAccount: authorId == context.peerId), size: .text)
+         case let .starGiftOnchainOffer(offer):
+             let originalMessageId = StarGiftOnchainOfferCard(message: message)?.originalMessageId
+             if let originalMessageId, !offer.flags.contains([.buyer, .accepted]) {
+@@ -228,12 +205,11 @@ extension ChatServiceContent {
+             }
+             let price = walletGramsUnitText(formatTonAmountText(offer.amount, maxDecimalPositions: nil))
+             guard let gift = offer.gift.unique else {
+-                composer.append(string: L.chat.serviceItemOnChainGiftOffer(price), color: grayTextColor, font: .normal(.text))
++                append(ChatServicePresentation.resolve("onchainOffer", ["price": .string(price)]), size: .text)
+                 break
+             }
+-            let giftName = "\(gift.title) #\(gift.number)"
+             if originalMessageId != nil, offer.flags.contains([.buyer, .accepted]) {
+-                composer.append(string: L.chat.serviceItemOfferAccepted(price, giftName), color: grayTextColor, font: .normal(.text))
++                append(ChatServicePresentation.resolve("onchainOffer", ["accepted": .bool(true), "price": .string(price), "gift": .string("\(gift.title) #\(gift.number)")]), size: .text)
+ 
+                 let heading = LoomCoreTextBackend.Label(spans: [.init(gift.title, font: .medium(.header), color: .white),
+                                                                 .init("\n#\(gift.number)", font: .medium(.text), color: PlatformColor.white.withAlphaComponent(0.65).cgColor)], color: nil)
+diff --git a/packages/ChatMessageContent/Sources/ChatMessageContent/ChatServiceContent+Payments.swift b/packages/ChatMessageContent/Sources/ChatMessageContent/ChatServiceContent+Payments.swift
+index 4a0be928..bc447206 100644
+--- a/packages/ChatMessageContent/Sources/ChatMessageContent/ChatServiceContent+Payments.swift
++++ b/packages/ChatMessageContent/Sources/ChatMessageContent/ChatServiceContent+Payments.swift
+@@ -31,10 +31,7 @@ extension ChatServiceContent {
+                 "hasInvoice": .bool(invoice != nil), "title": invoice.map { .string($0.title) } ?? .null,
+                 "recurringInit": .bool(isRecurringInit), "recurringUsed": .bool(isRecurringUsed)
+             ])
+-            if let text = plan?["text"]?.asString {
+-                composer.append(string: text, color: grayTextColor, font: .normal(theme.fontSize))
+-                composer.detectBoldColorInString(with: .medium(theme.fontSize))
+-            }
++            append(plan?["text"])
+             if plan?["linkReceipt"]?.isTruthy == true, let media = invoice, let peer = invoicePeer {
+                 composer.add(link:inAppLink.callback("", { _ in
+                     if currency == XTR {
+@@ -62,8 +59,7 @@ extension ChatServiceContent {
+                 "amount": currency == XTR ? .null : .string(formatCurrencyAmount(amount, currency: currency)),
+                 "note": note.map(Value.string) ?? .null, "author": .string(authorName), "byAccount": .bool(authorId == context.peerId)
+             ])
+-            guard let heading = plan?["heading"]?.asString else { return }
+-            let header = ChatTextComposer(boldMarked: heading, color: grayTextColor, font: .normal(theme.fontSize), bold: .medium(theme.fontSize))
++            let header = ChatTextComposer(runs: plan?["heading"], color: grayTextColor, font: .normal(theme.fontSize), bold: .medium(theme.fontSize))
+             var info: ChatTextSpans?
+             if plan?["useNote"]?.isTruthy == true, let note {
+                 info = giftNote(note, entities: entities, textColor: grayTextColor, linkColor: theme.colors.link)
+@@ -71,32 +67,26 @@ extension ChatServiceContent {
+                 info = ChatTextSpans(text, color: grayTextColor, font: .normal(.text))
+             }
+             self.giftData = .init(from: authorId ?? message.id.peerId, to: message.id.peerId, text: header.label, info: info.flatMap { $0.string.isEmpty ? nil : $0 }, infoLineLimit: 4, source: .premium(days: days), ribbon: nil, uniqueAttributes: nil, giftMessage: nil, authorTitle: nil, author: nil, isPrepaidUpgrade: false, spoilersRevealed: spoilersRevealed)
+-            if let text = plan?["text"]?.asString {
+-                appendLinkingAuthor(text, color: grayTextColor, font: .normal(theme.fontSize))
+-            }
++            append(plan?["text"])
+         case let .giveawayLaunched(stars):
+-            appendPaymentNotice("giveawayStarted", ["author": .string(authorName), "stars": stars.map { .int(Int($0)) } ?? .null])
++            append(ChatServicePresentation.resolve("giveawayStarted", ["author": .string(authorName), "stars": stars.map { .int(Int($0)) } ?? .null]))
+         case let .giveawayResults(winners, unclaimed, stars):
+-            guard let text = ChatServicePresentation.text("giveawayResults", [
++            append(ChatServicePresentation.resolve("giveawayResults", [
+                 "winners": .int(Int(winners)), "unclaimed": .int(Int(unclaimed)), "stars": .bool(stars)
+-            ]) else { return }
+-            composer.append(string: text, color: grayTextColor, font: LoomFont.normal(theme.fontSize))
+-            composer.detectBoldColorInString(with: .medium(theme.fontSize))
++            ]))
+             if let messageId = message.replyAttribute?.messageId {
+                 composer.add(link: inAppLink.callback("", { [weak chatInteraction] _ in
+                     chatInteraction?.focusMessageId(nil, .init(messageId: messageId, string: nil), .CenterEmpty)
+                 }), for: composer.range, color: grayTextColor)
+             }
+         case let .boostsApplied(boosts):
+-            appendPaymentNotice("boostsApplied", [
++            append(ChatServicePresentation.resolve("boostsApplied", [
+                 "count": .int(Int(boosts)), "sender": .string(message.author?.compactDisplayTitle ?? ""), "byAccount": .bool(authorId == context.peerId)
+-            ])
++            ]))
+         case let .paymentRefunded(_, _, totalAmount, _, transactionId):
+             let peerName = message.author?.compactDisplayTitle ?? ""
+ 
+-            if let text = ChatServicePresentation.text("refund", ["author": .string(peerName), "marker": .string(clown_space), "amount": .string(String(totalAmount))]) {
+-                composer.append(string: text, color: grayTextColor, font: .normal(theme.fontSize))
+-            }
++            append(ChatServicePresentation.resolve("refund", ["author": .string(peerName), "marker": .string(clown_space), "amount": .string(String(totalAmount))]))
+             composer.insertEmbedded(.bundled(name: XTR_ICON, color: grayTextColor, resize: false), for: clown)
+             
+             if let peer = message.author {
+@@ -113,15 +103,15 @@ extension ChatServiceContent {
+             applyCurrencyGift(plan, source: .stars(amount: isIncoming ? count : -count, date: message.timestamp, transactionId: transactionId, peer: currencyGiftPeer))
+         case let .paidMessagesRefunded(_, stars):
+             let peerName = message.peers[message.id.peerId]?.compactDisplayTitle ?? authorName
+-            appendPaymentNotice("paidMessage", [
++            append(ChatServicePresentation.resolve("paidMessage", [
+                 "stars": .int(Int(stars)), "peer": .string(peerName), "author": .string(authorName),
+                 "byAccount": .bool(authorId == context.peerId), "refund": .bool(true)
+-            ])
++            ]))
+         case let .paidMessagesPriceEdited(stars, _):
+-            appendPaymentNotice("paidMessage", [
++            append(ChatServicePresentation.resolve("paidMessage", [
+                 "stars": .int(Int(stars)), "author": .string(authorName),
+                 "byAccount": .bool(authorId == context.peerId), "refund": .bool(false)
+-            ])
++            ]))
+         case let .giftTon(currency, amount, cryptoCurrency, cryptoAmount, transactionId):
+             let crypto = cryptoAmount ?? 0
+             let plan = currencyGiftPlan([
+@@ -131,20 +121,10 @@ extension ChatServiceContent {
+             ])
+             applyCurrencyGift(plan, source: .ton(amount: isIncoming ? crypto : -crypto, date: message.timestamp, transactionId: transactionId, peer: currencyGiftPeer))
+         case .suggestedPostSuccess, .suggestedPostRefund:
+-            if let text = ChatServicePresentation.suggestedPost(action, in: message, accountPeerId: context.peerId) {
+-                composer.append(string: text, color: grayTextColor, font: .normal(.text))
+-            }
++            append(ChatServicePresentation.suggestedPost(action, in: message, accountPeerId: context.peerId), size: .text)
+         case .noPaidMessagesTokenUsed:
+             let peerName = message.peers[message.id.peerId]?.compactDisplayTitle ?? ""
+-            let plan = ChatServicePresentation.record("noPaidMessages", ["peer": .string(peerName), "byAccount": .bool(authorId == context.peerId)])
+-            guard let text = plan?["text"]?.asString else { return }
+-            composer.append(string: text, color: grayTextColor, font: .normal(theme.fontSize))
+-            if let start = plan?["start"]?.asInt, let length = plan?["length"]?.asInt, length > 0 {
+-                let range = NSRange(location: start, length: length)
+-                let link = inAppLink.peerInfo(link: "", peerId: message.id.peerId, action: nil, openChat: false, postId: nil, callback: chatInteraction.openInfo)
+-                composer.add(link: link, for: range, color: grayTextColor)
+-                composer.setFont(LoomFont.medium(theme.fontSize), range: range)
+-            }
++            append(ChatServicePresentation.resolve("noPaidMessages", ["peer": .string(peerName), "byAccount": .bool(authorId == context.peerId)]), people: [message.id.peerId])
+         default:
+             break
+         }
+@@ -155,9 +135,9 @@ extension ChatServiceContent {
+         return peer.flatMap(EnginePeer.init)
+     }
+ 
+-    private func currencyGift(heading: String, info: String, source: ChatServicePayloads.GiftData.Source) -> ChatServicePayloads.GiftData {
++    private func currencyGift(heading: String, info: Value?, source: ChatServicePayloads.GiftData.Source) -> ChatServicePayloads.GiftData {
+         let header = LoomCoreTextBackend.Label(heading, font: .medium(theme.fontSize + 1), color: grayTextColor.cgColor)
+-        let description = ChatTextComposer(boldMarked: info, color: grayTextColor, font: .normal(theme.fontSize), bold: .medium(theme.fontSize))
++        let description = ChatTextComposer(runs: info, color: grayTextColor, font: .normal(theme.fontSize), bold: .medium(theme.fontSize))
+         return .init(from: authorId ?? message.id.peerId, to: message.id.peerId,
+                      text: header, info: description.spans(color: grayTextColor),
+                      source: source, ribbon: nil, uniqueAttributes: nil, giftMessage: nil, authorTitle: nil, author: nil, isPrepaidUpgrade: false)
+@@ -172,17 +152,9 @@ extension ChatServiceContent {
+     }
+ 
+     private mutating func applyCurrencyGift(_ plan: LoomRecord?, source: ChatServicePayloads.GiftData.Source) {
+-        if let heading = plan?["heading"]?.asString, let info = plan?["info"]?.asString {
+-            giftData = currencyGift(heading: heading, info: info, source: source)
+-        }
+-        if let text = plan?["text"]?.asString {
+-            appendLinkingAuthor(text, color: grayTextColor, font: .normal(theme.fontSize))
+-        }
+-    }
+-
+-    private func appendPaymentNotice(_ handler: String, _ facts: [String: Value]) {
+-        if let text = ChatServicePresentation.text(handler, facts) {
+-            appendLinkingAuthor(text, color: grayTextColor, font: .normal(theme.fontSize))
++        if let heading = plan?["heading"]?.asString {
++            giftData = currencyGift(heading: heading, info: plan?["info"], source: source)
+         }
++        append(plan?["text"])
+     }
+ }
+diff --git a/packages/ChatMessageContent/Sources/ChatMessageContent/ChatServiceContent+Wallet.swift b/packages/ChatMessageContent/Sources/ChatMessageContent/ChatServiceContent+Wallet.swift
+index 9f6f221b..ae1e291b 100644
+--- a/packages/ChatMessageContent/Sources/ChatMessageContent/ChatServiceContent+Wallet.swift
++++ b/packages/ChatMessageContent/Sources/ChatMessageContent/ChatServiceContent+Wallet.swift
+@@ -12,14 +12,14 @@ extension ChatServiceContent {
+     mutating func walletText(_ action: TelegramMediaActionType) {
+         switch action {
+         case let .walletTonConnectRequest(flags, sessionId, _, _, _, dappName):
+-            guard let text = ChatServicePresentation.text("walletRequest", [
++            let request = ChatServicePresentation.resolve("walletRequest", [
+                 "flags": .int(Int(flags)), "dapp": dappName.map(Value.string) ?? .null
+-            ]) else { return }
+-            let _ = composer.append(string: text, color: grayTextColor, font: .normal(theme.fontSize))
++            ])
++            append(request)
+             let servicePeerId = EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(777000))
+             let messageId = message.id
+             if #available(macOS 10.15, *), messageId.namespace == Namespaces.Message.Cloud, messageId.peerId == servicePeerId, message.author?.id == servicePeerId, isIncoming {
+-                let link = inAppLink.code(text, { [context] _ in
++                let link = inAppLink.code(ChatServicePresentation.plain(request) ?? "", { [context] _ in
+                     let hooks = ChatHistoryUIHooks.walletHooks
+                     hooks.withWalletAvailability(context) { [weak context] available in
+                         guard let context else { return }
+@@ -41,20 +41,9 @@ extension ChatServiceContent {
+                 "amount": .string(amountText), "incoming": .bool(isIncoming), "unknown": .bool(isUnknownSender), "peer": .string(peerName),
+                 "provider": onrampProviderName.map(Value.string) ?? .null, "comment": comment.map(Value.string) ?? .null
+             ])
+-            guard let text = plan?["text"]?.asString, let name = plan?["name"]?.asString else { return }
+-            let _ = composer.append(string: text, color: grayTextColor, font: .normal(theme.fontSize))
+-            if let conversationPeer {
+-                linkPeer(conversationPeer.id, range: composer.string.nsstring.range(of: peerName))
+-            }
+-            let amountRange = composer.string.nsstring.range(of: amountText, options: .backwards)
+-            if amountRange.location != NSNotFound {
+-                composer.setFont(.medium(theme.fontSize), range: amountRange)
+-            }
+-            if let provider = plan?["provider"]?.asString {
+-                let providerRange = composer.string.nsstring.range(of: provider, options: .backwards)
+-                if providerRange.location != NSNotFound {
+-                    composer.setFont(.medium(theme.fontSize), range: providerRange)
+-                }
++            guard let name = plan?["name"]?.asString else { return }
++            append(plan?["text"], people: [message.id.peerId]) { _, range in
++                composer.setFont(.medium(theme.fontSize), range: range)
+             }
+             let fiatText: String?
+             if let fiat = entry.additionalData.walletFiatRate {
+@@ -66,8 +55,8 @@ extension ChatServiceContent {
+             } else {
+                 fiatText = nil
+             }
+-            if let fiatText, let text = ChatServicePresentation.text("gramFiat", ["value": .string(fiatText)]) {
+-                composer.append(string: text, color: grayTextColor, font: .normal(theme.fontSize))
++            if let fiatText {
++                append(ChatServicePresentation.resolve("gramFiat", ["value": .string(fiatText)]))
+             }
+             let pendingAttribute = message.attributes.first { $0 is PendingWalletTransferMessageAttribute } as? PendingWalletTransferMessageAttribute
+             self.walletTransferData = WalletTransferData(
+diff --git a/packages/ChatMessageContent/Sources/ChatMessageContent/ChatServiceContent.swift b/packages/ChatMessageContent/Sources/ChatMessageContent/ChatServiceContent.swift
+index a741abdb..56f5550f 100644
+--- a/packages/ChatMessageContent/Sources/ChatMessageContent/ChatServiceContent.swift
++++ b/packages/ChatMessageContent/Sources/ChatMessageContent/ChatServiceContent.swift
+@@ -4,7 +4,6 @@ import Foundation
+ import LoomUI; import PlatformServices
+ import TelegramCore
+ import ChatHistoryModel
+-import Localization
+ import ChatModeTypes
+ import TelegramContext
+ import TelegramMedia
+@@ -27,7 +26,6 @@ public struct ChatServiceContent {
+     let authorName: String
+     let isIncoming: Bool
+     let composer: ChatTextComposer
+-    let recorder: LocalizedTextRecorder?
+ 
+     public internal(set) var imageArguments: TransformImageArguments?
+     public internal(set) var giftData: ChatServicePayloads.GiftData?
+@@ -46,18 +44,12 @@ public struct ChatServiceContent {
+         let linkColor = theme.controllerBackgroundMode.hasWallpaper ? color : (bubbled ? theme.chat.bubble(true, true).link : theme.colors.link)
+         let authorId = message.author?.id
+         let authorName = message.author?.displayTitle ?? ""
+-        let recorder = authorId != nil && !authorName.isEmpty ? LocalizedTextRecorder(value: authorName) : nil
+-        var content = Self(message: message, peer: peer, chatInteraction: interaction, context: context, entry: entry, theme: theme, linkColor: linkColor, grayTextColor: color, authorId: authorId, authorName: authorName, isIncoming: message.isIncoming(context.account, bubbled), composer: text, recorder: recorder)
++        var content = Self(message: message, peer: peer, chatInteraction: interaction, context: context, entry: entry, theme: theme, linkColor: linkColor, grayTextColor: color, authorId: authorId, authorName: authorName, isIncoming: message.isIncoming(context.account, bubbled), composer: text)
+         content.build(media.action)
+         return content
+     }
+ 
+     mutating func build(_ action: TelegramMediaActionType) {
+-        guard let recorder else { return dispatch(action) }
+-        LocalizedArguments.record(recorder) { dispatch(action) }
+-    }
+-
+-    private mutating func dispatch(_ action: TelegramMediaActionType) {
+         switch action {
+         case .addedMembers, .removedMembers, .joinedByLink, .joinedByRequest, .joinedChannel, .peerJoined, .joinedViaCommunity, .communityChanged, .groupCreatorChange, .groupCreated:
+             memberText(action)
+@@ -71,16 +63,12 @@ public struct ChatServiceContent {
+             topicText(action)
+         case .paymentSent, .paymentRefunded, .giftPremium, .giveawayLaunched, .giveawayResults, .boostsApplied, .giftStars, .giftTon, .paidMessagesRefunded, .paidMessagesPriceEdited, .suggestedPostSuccess, .suggestedPostRefund, .noPaidMessagesTokenUsed:
+             paymentText(action)
+-            readMarks()
+         case .starGift, .starGiftUnique, .starGiftPurchaseOffer, .starGiftPurchaseOfferDeclined, .starGiftOnchainOffer:
+             giftText(action)
+-            readMarks()
+         case .walletTonConnectRequest, .gramTransfer:
+             walletText(action)
+-            readMarks()
+         case .phoneNumberRequest, .suggestedPostApprovalStatus:
+             composer.append(string: serviceMessageText(message, context: context).0, color: grayTextColor, font: .normal(theme.fontSize))
+-            readMarks()
+         case let .suggestedBirthday(birthday):
+             append(ChatServicePresentation.resolve("suggestedBirthday", [
+                 "author": .string(authorName), "byAccount": .bool(authorId == context.peerId), "peer": .string(message.peers[message.id.peerId]?.compactDisplayTitle ?? "")
+@@ -99,12 +87,6 @@ public struct ChatServiceContent {
+         chatInteraction.presentation.interfaceState.revealedSpoilers.contains(message.id)
+     }
+ 
+-    private func readMarks() {
+-        if composer.string.contains("**") {
+-            composer.detectBoldColorInString(with: .medium(.text))
+-        }
+-    }
+-
+     func append(_ text: Value?, size: CGFloat? = nil, people: [EnginePeer.Id] = [], openChat: Bool = false, link: (String, NSRange) -> Void = { _, _ in }) {
+         let size = size ?? theme.fontSize
+         for case let .record(run) in text?.asList ?? [] {
+@@ -119,20 +101,6 @@ public struct ChatServiceContent {
+         }
+     }
+ 
+-    func appendLinkingAuthor(_ text: String, color: PlatformColor, font: LoomFont) {
+-        let appended = composer.append(string: text, color: color, font: font)
+-        guard let authorId = authorId else {
+-            return
+-        }
+-        let range: NSRange
+-        if let inserted = recorder?.range(in: text) {
+-            range = NSRange(location: appended.location + inserted.location, length: inserted.length)
+-        } else {
+-            range = composer.string.nsstring.range(of: authorName)
+-        }
+-        linkPeer(authorId, range: range)
+-    }
+-
+     func linkAuthorName() {
+         if let authorId {
+             linkPeer(authorId, range: composer.string.nsstring.range(of: authorName))
+diff --git a/packages/ChatMessageContent/Sources/ChatMessageContent/Strings+ChatMessageContent.swift b/packages/ChatMessageContent/Sources/ChatMessageContent/Strings+ChatMessageContent.swift
+index f22baa22..3e00f1a7 100644
+--- a/packages/ChatMessageContent/Sources/ChatMessageContent/Strings+ChatMessageContent.swift
++++ b/packages/ChatMessageContent/Sources/ChatMessageContent/Strings+ChatMessageContent.swift
+@@ -8,29 +8,14 @@ enum L {
+ 
+     enum chat {
+         static var serviceItemBought: String { Localization.translate(key: "Chat.ServiceItem.Bought", hash: 0xe4e1685943a09e3f) }
+-        static func serviceItemOfferAccepted(_ p1: String, _ p2: String) -> String { Localization.translate(key: "Chat.ServiceItem.OfferAccepted", hash: 0xdf70b80092934d6e, [p1, p2]) }
+-        static func serviceItemOnChainGiftOffer(_ p1: String) -> String { Localization.translate(key: "Chat.ServiceItem.OnChainGiftOffer", hash: 0x755230f677b59c1a, [p1]) }
+         static var serviceItemWalletUnavailable: String { Localization.translate(key: "Chat.ServiceItem.WalletUnavailable", hash: 0x0e974b9caa2d6ff2) }
+-        static func serviceOfferBoughtGift(_ p1: String, _ p2: String, _ p3: String) -> String { Localization.translate(key: "Chat.Service.Offer.BoughtGift", hash: 0xadfdf6846bbd06b5, [p1, p2, p3]) }
+-        static func serviceOfferSoldGift(_ p1: String, _ p2: String, _ p3: String) -> String { Localization.translate(key: "Chat.Service.Offer.SoldGift", hash: 0x3cf1d415c84cd9f4, [p1, p2, p3]) }
+-        static func serviceResale(_ p1: String, _ p2: String, _ p3: String) -> String { Localization.translate(key: "Chat.Service.Resale", hash: 0xd895a837c434b528, [p1, p2, p3]) }
+-        static func serviceResaleYou(_ p1: String, _ p2: String, _ p3: String) -> String { Localization.translate(key: "Chat.Service.Resale.You", hash: 0x96a5d38ee47364b2, [p1, p2, p3]) }
+         static var serviceStarGiftRefunded: String { Localization.translate(key: "Chat.Service.StarGift.Refunded", hash: 0x85a3624d81a370eb) }
+     }
+ 
+-    enum chatService {
+-        static var craftedUniqueCollectible: String { Localization.translate(key: "ChatService.CraftedUniqueCollectible", hash: 0x29f52dc7aed4917f) }
+-    }
+-
+     enum gift {
+         static var upgradeRefunded: String { Localization.translate(key: "Gift.Upgrade.Refunded", hash: 0xe177ae36c1db09f2) }
+     }
+ 
+-    enum notification {
+-        static func starsGiftAssigned(_ p1: String) -> String { Localization.translate(key: "Notification.StarsGift.Assigned", hash: 0xddaea0121bbb41c4, [p1]) }
+-        static func starsGiftBoughtForYouself(_ p1: String) -> String { Localization.translate(key: "Notification.StarsGift.BoughtForYouself", hash: 0x295a14190a3991fa, [p1]) }
+-    }
+-
+     enum star {
+         static func transactionAvailabilityOf(_ p1: Int, _ p2: String) -> String { Localization.translate(key: "Star.Transaction.Availability.Of", hash: 0x8c056ce94aa8c198, [p1, p2]) }
+         static func transactionReleasedBy(_ p1: String) -> String { Localization.translate(key: "Star.Transaction.Released.By", hash: 0x75c3a60d43831cba, [p1]) }
+diff --git a/packages/ChatModeTypes/Sources/ChatModeTypes/Loom/chat.service.presentation.loom b/packages/ChatModeTypes/Sources/ChatModeTypes/Loom/chat.service.presentation.loom
+index ac8ff5de..77e75c85 100644
+--- a/packages/ChatModeTypes/Sources/ChatModeTypes/Loom/chat.service.presentation.loom
++++ b/packages/ChatModeTypes/Sources/ChatModeTypes/Loom/chat.service.presentation.loom
+@@ -342,26 +342,75 @@ on pollOption(f) {
+     output = said(f.added ? l10n("ChatService.PollOptionAppended", author, link) : l10n("ChatService.PollOptionDeleted", author, link), [f.author, option])
+ }
+ 
+-func paymentReceiptText(f, recipient, title) =
+-    title != nil
+-        ? f.recurringInit ? l10n("Chat.Service.PaymentSentRecurringInit", f.amount, recipient, title)
+-        : f.recurringUsed ? l10n("Chat.Service.PaymentSentRecurringUsed", f.amount, recipient, title)
+-        : l10n("Chat.Service.PaymentSent1", f.amount, recipient, title)
+-    : f.recurringInit ? l10n("Chat.Service.PaymentSentRecurringInitNoTitle", f.amount, recipient)
+-    : f.recurringUsed ? l10n("Chat.Service.PaymentSentRecurringUsedNoTitle", f.amount, recipient)
+-    : l10n("Chat.Service.PaymentSent1NoTitle", f.amount, recipient)
++func starGiftPrice(stars) = l10nPlural("Star.List.Item.Count", stars)
++
++func ownStarGiftText(f, price, upgrade) =
++    f.own ? l10n("Notification.StarsGift.Self.Bought", price)
++    : !f.chat ? upgrade != nil ? l10n("Chat.StarsGift.UpgradeSent", upgrade) : l10n("Chat.StarsGift.SentYou", price)
++    : upgrade == nil || f.recipient == nil ? l10n("Chat.Service.StarGift.SentYou", price)
++    : f.sender == nil ? l10n("Notification.StarsGift.UpgradeGeneric", upgrade, "{{1}}")
++    : f.senderIsAccount ? l10n("Notification.StarsGift.UpgradeToSelf", upgrade, "{{1}}")
++    : l10n("Notification.StarsGift.UpgradeFromOther", upgrade, "{{1}}", "{{2}}")
++
++func otherStarGiftText(f, price, upgrade) =
++    f.auction ? l10n("Notification.StarsGift.Self.AuctionBought", starGiftPrice(f.price))
++    : upgrade != nil ? !f.chat ? l10n("Chat.StarsGift.UpgradeSentBy", author, upgrade)
++        : f.sender != nil && !f.senderIsAccount ? l10n("Chat.StarsGift.Upgrade.Other", author, upgrade, "{{2}}")
++        : l10n("Chat.StarsGift.Upgrade.Self", author, upgrade)
++    : f.sender != nil && f.channel != nil ? l10n("Chat.Service.StarGift.ChannelSelt", f.senderIsAuthor ? "[{{3}}](author)" : "{{3}}", "{{4}}", price)
++    : l10n("Chat.Service.StarGift.Sent", author, price)
++
++on starGift(f) {
++    let price = starGiftPrice(f.price + (f.separate ? 0 : f.upgradeStars ?? 0))
++    let upgrade = f.prepaid && f.upgradeStars != nil ? starGiftPrice(f.upgradeStars) : nil
++    output = said(f.byAccount ? ownStarGiftText(f, price, upgrade) : otherStarGiftText(f, price, upgrade), [f.author, f.recipient, f.sender, f.senderTitle, f.channel])
++}
++
++func uniqueGiftText(f, name) =
++    f.crafted ? l10n("ChatService.CraftedUniqueCollectible")
++    : f.price != nil ? f.bought ? l10n("Notification.StarsGift.BoughtForYouself", "{{2}}")
++        : f.offer ? f.byAccount ? l10n("Chat.Service.Offer.SoldGift", "{{1}}", name, "{{2}}") : l10n("Chat.Service.Offer.BoughtGift", "{{1}}", name, "{{2}}")
++        : f.byAccount ? l10n("Chat.Service.Resale.You", "{{1}}", "{{2}}", name) : l10n("Chat.Service.Resale", name, "{{1}}", "{{2}}")
++    : f.upgrade ? f.byAccount ? f.prepaid ? l10n("Notification.StarsGift.UpgradePrepaidYou", name) : l10n("Notification.StarsGift.UpgradeYou", name)
++        : f.prepaid ? l10n("Notification.StarsGift.UpgradePrepaid", name)
++        : f.sent ? l10n("Notification.StarsGift.Upgrade.Channel", name) : l10n("Notification.StarsGift.Upgrade", name)
++    : f.assigned ? l10n("Notification.StarsGift.Assigned", "**{{1}}**")
++    : f.transferred ? f.byAccount ? l10n("Notification.StarsGift.TransferYou") : l10n("Notification.StarsGift.Transfer", name)
++    : ""
++
++on uniqueGift(f) { output = said(uniqueGiftText(f, f.named ? author : "{{0}}"), [f.name, f.gift, f.price]) }
++
++func giftOfferText(f) =
++    f.expired ? f.byAccount ? l10n("Chat.Service.Offer.ExpiredYou", "{{0}}", "{{1}}", "{{2}}") : l10n("Chat.Service.Offer.ExpiredOther", "{{0}}", "{{1}}", "{{2}}")
++    : f.declined ? f.byAccount ? l10n("Chat.Service.Offer.RejectedYou", "{{0}}", "{{1}}", "{{2}}") : l10n("Chat.Service.Offer.RejectedOther", "{{0}}", "{{1}}", "{{2}}")
++    : f.byAccount ? l10n("Chat.Service.Offer.SentOffer", "{{2}}", "{{0}}", "{{1}}") : l10n("Chat.Service.Offer.ReceivedOffer", "{{0}}", "{{2}}", "{{1}}")
++
++on giftOffer(f) { output = said(giftOfferText(f), [f.peer, f.gift, f.price]) }
++
++on onchainOffer(f) {
++    output = said(f.accepted ? l10n("Chat.ServiceItem.OfferAccepted", "{{0}}", "{{1}}") : l10n("Chat.ServiceItem.OnChainGiftOffer", "{{0}}"), [f.price, f.gift])
++}
++
++func paymentReceiptText(f, titled) =
++    titled
++        ? f.recurringInit ? l10n("Chat.Service.PaymentSentRecurringInit", "{{0}}", "{{1}}", "{{2}}")
++        : f.recurringUsed ? l10n("Chat.Service.PaymentSentRecurringUsed", "{{0}}", "{{1}}", "{{2}}")
++        : l10n("Chat.Service.PaymentSent1", "{{0}}", "{{1}}", "{{2}}")
++    : f.recurringInit ? l10n("Chat.Service.PaymentSentRecurringInitNoTitle", "{{0}}", "{{1}}")
++    : f.recurringUsed ? l10n("Chat.Service.PaymentSentRecurringUsedNoTitle", "{{0}}", "{{1}}")
++    : l10n("Chat.Service.PaymentSent1NoTitle", "{{0}}", "{{1}}")
+ 
+ on paymentSent(f) {
+     let invoice = f.invoicePeer != nil && f.hasInvoice
+     let recipient = invoice ? f.invoicePeer : f.peer
+     output = [
+-        "text": recipient != nil ? paymentReceiptText(f, recipient, invoice ? f.title : nil) : nil,
++        "text": recipient != nil ? said(paymentReceiptText(f, invoice && f.title != nil), [f.amount, recipient, f.title]) : nil,
+         "linkReceipt": invoice, "embedStars": f.currency == "XTR"
+     ]
+ }
+ 
+ on refund(f) {
+-    output = l10n("Chat.Service.Refund", f.author, f.marker + f.amount)
++    output = said(l10n("Chat.Service.Refund", "{{0}}", "{{1}}"), [f.author, f.marker + f.amount])
+ }
+ 
+ func premiumDuration(days) =
+@@ -371,18 +420,16 @@ func premiumDuration(days) =
+     : days < 360 ? l10nPlural("Timer.Months", floor(days / 30))
+     : l10nPlural("Timer.Years", max(1, floor(days / 365)))
+ 
+-
+-func giftNotice(byAccount, sender, amount) =
+-    byAccount ? l10n("Chat.Service.PremiumGift.SentYou", amount)
+-    : l10n("Chat.Service.PremiumGift.Sent", sender, amount)
++func giftNotice(byAccount, name, sender, amount) =
++    said(byAccount ? l10n("Chat.Service.PremiumGift.SentYou", "{{1}}") : l10n("Chat.Service.PremiumGift.Sent", name, "{{1}}"), [sender, amount])
+ 
+ on premiumGift(f) {
+     let amount = f.currency == "XTR" ? amounts.starsLabel(f.stars) : f.amount
+     let note = f.note != nil && f.note != ""
+     output = [
+-        "heading": l10n("Gift.Premium.Header", premiumDuration(f.days)),
++        "heading": said(l10n("Gift.Premium.Header", "{{0}}"), [premiumDuration(f.days)]),
+         "useNote": note, "info": note ? nil : l10n("Gift.Premium.Text"),
+-        "text": giftNotice(f.byAccount, f.author, amount)
++        "text": giftNotice(f.byAccount, author, f.author, amount)
+     ]
+ }
+ 
+@@ -391,14 +438,14 @@ on currencyGift(f) {
+     let heading = ton ? f.cryptoCurrency != nil ? f.cryptoAmount + " " + f.cryptoCurrency : f.amount : amounts.starsLabel(f.stars)
+     let sender = f.servicePeer ? l10n("Chat.Service.Premium.Unknown") : f.author
+     output = [
+-        "heading": heading, "info": ton ? l10n("Chat.Service.TonGift.Info") : l10n("Stars.Gift.ServiceInfo"),
+-        "text": giftNotice(f.byAccount, sender, f.amount)
++        "heading": heading, "info": said(ton ? l10n("Chat.Service.TonGift.Info") : l10n("Stars.Gift.ServiceInfo"), []),
++        "text": giftNotice(f.byAccount, f.servicePeer ? "{{0}}" : author, sender, f.amount)
+     ]
+ }
+ 
+ on giveawayStarted(f) {
+-    output = f.stars == nil ? l10n("Chat.Service.GiveawayStarted", f.author)
+-        : replace(counts.grouped(l10n("Chat.Service.GiveawayStarted.Stars_other", "{author}", f.stars), f.stars), "{author}", f.author)
++    output = said(f.stars == nil ? l10n("Chat.Service.GiveawayStarted", author)
++        : counts.grouped(l10n("Chat.Service.GiveawayStarted.Stars_other", author, f.stars), f.stars), [f.author])
+ }
+ 
+ func groupedPlural(key, n) = counts.grouped(l10nPlural(key, n), n)
+@@ -412,33 +459,33 @@ func mixedGiveawayResults(f) {
+ }
+ 
+ on giveawayResults(f) {
+-    output = f.winners == 0 ? f.stars ? groupedPlural("ChatService.GiveawayResultsNoWinners.Stars", f.unclaimed)
++    output = said(f.winners == 0 ? f.stars ? groupedPlural("ChatService.GiveawayResultsNoWinners.Stars", f.unclaimed)
+         : groupedPlural("ChatService.GiveawayResultsNoWinners", f.unclaimed)
+         : f.unclaimed > 0 ? mixedGiveawayResults(f)
+         : f.stars ? groupedPlural("ChatService.GiveawayResults.Stars", f.winners)
+-        : groupedPlural("ChatService.GiveawayResults", f.winners)
++        : groupedPlural("ChatService.GiveawayResults", f.winners), [])
+ }
+ 
+ on boostsApplied(f) {
+     let countLabel = f.count == 1 ? nil : l10nPlural("Notification.Boost.Times", f.count, str(f.count))
+-    output = f.count == 1 ? f.byAccount ? l10n("Notification.Boost.SingleYou") : l10n("Notification.Boost.Single", f.sender)
+-        : f.byAccount ? l10n("Notification.Boost.MultipleYou", countLabel) : l10n("Notification.Boost.Multiple", f.sender, countLabel)
++    output = said(f.count == 1 ? f.byAccount ? l10n("Notification.Boost.SingleYou") : l10n("Notification.Boost.Single", author)
++        : f.byAccount ? l10n("Notification.Boost.MultipleYou", countLabel) : l10n("Notification.Boost.Multiple", author, countLabel), [f.sender])
+ }
+ 
+ on paidMessage(f) {
+     let countLabel = amounts.starsLabel(f.stars)
+-    output = f.refund ? f.byAccount ? l10n("Notification.PaidMessageRefundYou", countLabel, f.peer)
+-        : l10n("Notification.PaidMessageRefund", f.author, countLabel)
++    output = said(f.refund ? f.byAccount ? l10n("Notification.PaidMessageRefundYou", countLabel, "{{1}}")
++        : l10n("Notification.PaidMessageRefund", author, countLabel)
+         : f.byAccount ? l10n("Notification.PaidMessagePriceChangedYou", countLabel)
+-        : l10n("Notification.PaidMessagePriceChanged", f.author, countLabel)
++        : l10n("Notification.PaidMessagePriceChanged", author, countLabel), [f.author, f.peer])
+ }
+ 
+-on suggestedPostSuccess(f) { output = l10n("Chat.Service.SuggestPost.Success.Received", f.channel, f.amount) }
++on suggestedPostSuccess(f) { output = said(l10n("Chat.Service.SuggestPost.Success.Received", "{{0}}", "{{1}}"), [f.channel, f.amount]) }
+ 
+ on suggestedPostRefund(f) {
+-    output = !f.userInitiated ? l10n("Chat.Service.SuggestPost.Refunded.Deleted")
++    output = said(!f.userInitiated ? l10n("Chat.Service.SuggestPost.Refunded.Deleted")
+         : f.monoforum && f.canManageLinked ? l10n("Chat.Service.SuggestPost.Refunded.Other")
+-        : l10n("Chat.Service.SuggestPost.Refunded.User")
++        : l10n("Chat.Service.SuggestPost.Refunded.User"), [])
+ }
+ 
+ func postDate(timestamp) = dates.dateWithoutYear(timestamp)
+@@ -470,9 +517,9 @@ func unpaidPostText(f) = f.canManage
+ func rejectedPostText(f) {
+     let comment = trim(f.comment ?? "")
+     return f.incoming
+-        ? comment != "" ? l10n("Chat.Service.SuggestPost.Status.Rejected.Incoming.WithComment", f.peer, comment)
++        ? comment != "" ? l10n("Chat.Service.SuggestPost.Status.Rejected.Incoming.WithComment", f.peer, "{{2}}")
+             : l10n("Chat.Service.SuggestPost.Status.Rejected.Incoming.NoComment", f.peer)
+-        : comment != "" ? l10n("Chat.Service.SuggestPost.Status.Rejected.Outgoing.WithComment", comment)
++        : comment != "" ? l10n("Chat.Service.SuggestPost.Status.Rejected.Outgoing.WithComment", "{{2}}")
+             : l10n("Chat.Service.SuggestPost.Status.Rejected.Outgoing.NoComment")
+ }
+ 
+@@ -480,38 +527,37 @@ on suggestedPostStatus(f) {
+     let title = f.approved ? l10n("Chat.Service.SuggestPost.Status.Title")
+         : f.lowBalance ? l10n("Chat.Service.SuggestPost.Status.Rejected.LowBalanceTitle")
+         : l10n("Chat.Service.SuggestPost.Status.Rejected.Title")
+-    let text = f.approved ? approvedPostText(f) : f.lowBalance ? unpaidPostText(f) : rejectedPostText(f)
+-    output = "**" + title + "**" + (text != "" ? "\n\n" + text : "")
++    let named = [...f, "peer": "{{0}}", "amount": f.amount == nil ? nil : "{{1}}"]
++    let text = f.approved ? approvedPostText(named) : f.lowBalance ? unpaidPostText(named) : rejectedPostText(named)
++    output = markdown.filled(title, [], ["base": ["bold": true]]) + (text != "" ? said("\n\n" + text, [f.peer, f.amount, trim(f.comment ?? "")]) : [])
+ }
+ 
+ on noPaidMessages(f) {
+-    let marker = "￼"
+-    let template = f.byAccount ? l10n("Notification.NoPaidMessagesTokenUsedYou", marker) : l10n("Notification.NoPaidMessagesTokenUsed", marker)
+-    let index = indexOf(template, marker)
+-    output = ["text": replaceServiceToken(template, marker, f.peer),
+-        "start": index >= 0 ? utf16(substring(template, 0, index)) : nil,
+-        "length": index >= 0 ? utf16(f.peer) : 0]
++    let peer = "[{{0}}](0)"
++    output = said(f.byAccount ? l10n("Notification.NoPaidMessagesTokenUsedYou", peer) : l10n("Notification.NoPaidMessagesTokenUsed", peer), [f.peer])
+ }
+ 
+ on walletRequest(f) {
+     let declined = floor(f.flags / 8) % 2 != 0
+     let accepted = floor(f.flags / 4) % 2 != 0
+-    output = declined ? f.dapp != nil ? l10n("Chat.ServiceItem.WalletRequestFromDeclined", f.dapp) : l10n("Chat.ServiceItem.WalletRequestDeclined")
+-        : accepted ? f.dapp != nil ? l10n("Chat.ServiceItem.WalletRequestFromAccepted", f.dapp) : l10n("Chat.ServiceItem.WalletRequestAccepted")
+-        : f.dapp != nil ? l10n("Chat.ServiceItem.WalletRequestFrom", f.dapp) : l10n("Chat.ServiceItem.WalletRequest")
++    output = said(declined ? f.dapp != nil ? l10n("Chat.ServiceItem.WalletRequestFromDeclined", "{{0}}") : l10n("Chat.ServiceItem.WalletRequestDeclined")
++        : accepted ? f.dapp != nil ? l10n("Chat.ServiceItem.WalletRequestFromAccepted", "{{0}}") : l10n("Chat.ServiceItem.WalletRequestAccepted")
++        : f.dapp != nil ? l10n("Chat.ServiceItem.WalletRequestFrom", "{{0}}") : l10n("Chat.ServiceItem.WalletRequest"), [f.dapp])
+ }
+ 
+ on gramTransfer(f) {
+     let provider = f.incoming && f.provider != nil && f.provider != "" ? f.provider : nil
+     let comment = f.comment != nil ? trim(f.comment) : ""
+-    let text = provider != nil ? l10n("Chat.ServiceItem.BoughtViaProvider", f.amount, provider)
+-        : !f.incoming ? l10n("Chat.ServiceItem.GramTransferYou", f.peer, f.amount)
+-        : f.unknown ? l10n("Chat.ServiceItem.GramTransferUnknown", f.amount)
+-        : l10n("Chat.ServiceItem.GramTransfer", f.peer, f.amount)
+-    output = ["text": text, "provider": provider, "comment": comment != "" ? comment : nil,
++    let peer = "[{{0}}](0)"
++    let amount = "[{{1}}](strong)"
++    let text = provider != nil ? l10n("Chat.ServiceItem.BoughtViaProvider", amount, "[{{2}}](strong)")
++        : !f.incoming ? l10n("Chat.ServiceItem.GramTransferYou", peer, amount)
++        : f.unknown ? l10n("Chat.ServiceItem.GramTransferUnknown", amount)
++        : l10n("Chat.ServiceItem.GramTransfer", peer, amount)
++    output = ["text": said(text, [f.peer, f.amount, provider]), "comment": comment != "" ? comment : nil,
+         "name": f.unknown ? l10n("Chat.ServiceItem.UnknownUser") : f.peer]
+ }
+ 
+-on gramFiat(f) { output = l10n("Chat.ServiceItem.GramTransferFiat", f.value) }
++on gramFiat(f) { output = said(l10n("Chat.ServiceItem.GramTransferFiat", "{{0}}"), [f.value]) }
+ 
+ VStack {}
+diff --git a/packages/ChatModeTypes/Sources/ChatModeTypes/Loom/chat.service.presentation.test.loom b/packages/ChatModeTypes/Sources/ChatModeTypes/Loom/chat.service.presentation.test.loom
+index 75addae6..5c78f261 100644
+--- a/packages/ChatModeTypes/Sources/ChatModeTypes/Loom/chat.service.presentation.test.loom
++++ b/packages/ChatModeTypes/Sources/ChatModeTypes/Loom/chat.service.presentation.test.loom
+@@ -299,11 +299,11 @@ test "an added or deleted poll option links to the poll" {
+ test "invoice payment status chooses the invoice peer and only links a matching receipt" {
+     handle("paymentSent", args: [["hasInvoice": true, "invoicePeer": "Echo", "peer": "Fallback", "title": "Tune",
+         "amount": "42 Stars", "currency": "XTR", "recurringInit": true, "recurringUsed": true]])
+-    expect(state("output").text == "You successfully transferred **42 Stars** to **Echo** for **Tune** and allowed future recurring payments")
++    expect(state("output").text == [["text": "You successfully transferred "], ["text": "42 Stars", "bold": true], ["text": " to "], ["text": "Echo", "bold": true], ["text": " for "], ["text": "Tune", "bold": true], ["text": " and allowed future recurring payments"]])
+     expect(state("output").linkReceipt && state("output").embedStars)
+     handle("paymentSent", args: [["hasInvoice": true, "peer": "Fallback", "title": "Tune",
+         "amount": "$42", "currency": "USD", "recurringInit": false, "recurringUsed": true]])
+-    expect(state("output").text == "You have just successfully transferred **$42** to **Fallback** via recurrent payments")
++    expect(state("output").text == [["text": "You have just successfully transferred "], ["text": "$42", "bold": true], ["text": " to "], ["text": "Fallback", "bold": true], ["text": " via recurrent payments"]])
+     expect(!state("output").linkReceipt && !state("output").embedStars)
+     handle("paymentSent", args: [["hasInvoice": true, "title": "Tune", "amount": "$42", "currency": "USD"]])
+     expect(state("output").text == nil && !state("output").linkReceipt)
+@@ -311,146 +311,143 @@ test "invoice payment status chooses the invoice peer and only links a matching
+ 
+ test "refund notice preserves the embedded Stars marker and 64-bit amount" {
+     handle("refund", args: [["author": "Echo", "amount": "9223372036854775807", "marker": "🤡 "]])
+-    expect(state("output") == "Echo refunded 🤡 9223372036854775807")
++    expect(state("output") == [["text": "Echo refunded 🤡 9223372036854775807"]])
+ }
+ 
+ test "premium gifts choose the duration and preserve explicit rich notes" {
+     handle("premiumGift", args: [["days": 60, "currency": "XTR", "stars": 42, "author": "Ada", "note": "Gift note", "byAccount": false]])
+-    expect(state("output").heading == "2 months Premium")
+-    expect(state("output").text == "Ada sent you a gift for 42 Stars")
++    expect(state("output").heading == [["text": "2 months Premium"]])
++    expect(state("output").text == [["text": "Ada", "link": "author"], ["text": " sent you a gift for 42 Stars"]])
+     expect(state("output").useNote && state("output").info == nil)
+     handle("premiumGift", args: [["days": 360, "currency": "USD", "amount": "$2.50", "byAccount": true, "note": ""]])
+-    expect(contains(state("output").heading, "1 year"))
+-    expect(state("output").text == "You sent a gift for $2.50")
++    expect(state("output").heading == [["text": "1 year Premium"]])
++    expect(state("output").text == [["text": "You sent a gift for $2.50"]])
+     expect(!state("output").useNote && state("output").info == "Subscription for exclusive Telegram features")
+ }
+ 
+ test "currency gift cards preserve TON and fiat amounts and the service account wording" {
+     handle("currencyGift", args: [["kind": "ton", "amount": "$9", "cryptoAmount": "2.5", "cryptoCurrency": "TON",
+         "servicePeer": true, "byAccount": false, "author": "Service"]])
+-    expect(state("output").heading == "2.5 TON" && state("output").text == "Unknown user sent you a gift for $9")
+-    expect(state("output").info == "Use TON to buy gifts and suggest posts to channels.")
++    expect(state("output").heading == "2.5 TON" && state("output").text == [["text": "Unknown user sent you a gift for $9"]])
++    expect(state("output").info == [["text": "Use TON to buy gifts and suggest posts to channels."]])
+     handle("currencyGift", args: [["kind": "stars", "amount": "$4", "stars": 20, "byAccount": true]])
+-    expect(state("output").heading == "20 Stars" && state("output").text == "You sent a gift for $4")
+-    expect(state("output").info == "Use Stars to unlock content and services on Telegram.")
++    expect(state("output").heading == "20 Stars" && state("output").text == [["text": "You sent a gift for $4"]])
++    expect(state("output").info == [["text": "Use Stars to unlock content and services on Telegram."]])
+ }
+ 
+ test "giveaway notices preserve amount position and separate winners from undistributed codes" {
+     handle("giveawayStarted", args: [["author": "Echo", "stars": 15]])
+-    expect(state("output") == "Echo just started a giveaway of 15 Telegram Stars for its followers.")
++    expect(state("output") == [["text": "Echo", "link": "author"], ["text": " just started a giveaway of 15 Telegram Stars for its followers."]])
+     handle("giveawayStarted", args: [["author": "Echo"]])
+-    expect(contains(state("output"), "giveaway of Telegram Premium subscriptions"))
++    expect(state("output") == [["text": "Echo", "link": "author"], ["text": " just started a giveaway of Telegram Premium subscriptions for its followers."]])
+     handle("giveawayResults", args: [["stars": true, "winners": 3, "unclaimed": 2]])
+-    expect(contains(state("output"), "**3** winners"))
+-    expect(contains(state("output"), "\n2 undistributed prize codes"))
++    expect(state("output") == [["text": "3", "bold": true], ["text": " winners of the giveaway were randomly selected by Telegram and received a private message with prize.\n2 undistributed prize codes were forwarded to channel administrators"]])
+     handle("giveawayResults", args: [["stars": false, "winners": 0, "unclaimed": 0]])
+-    expect(contains(state("output"), "no winners could be selected"))
++    expect(count(state("output")) == 1 && contains(state("output")[0].text, "no winners could be selected"))
+     handle("giveawayResults", args: [["stars": true, "winners": 3, "unclaimed": 0]])
+-    expect(contains(state("output"), "3 winners") && !contains(state("output"), "\n"))
++    expect(state("output") == [["text": "3 winners of the giveaway were randomly selected by Telegram and received their prize in a private message."]])
+ }
+ 
+ test "boosts and paid messages keep account-specific plural wording" {
+     handle("boostsApplied", args: [["byAccount": true, "count": 1]])
+-    expect(state("output") == "You boosted the group")
++    expect(state("output") == [["text": "You boosted the group"]])
+     handle("boostsApplied", args: [["byAccount": false, "count": 3, "sender": "Ada"]])
+-    expect(state("output") == "Ada boosted the group 3 times")
++    expect(state("output") == [["text": "Ada", "link": "author"], ["text": " boosted the group 3 times"]])
+     handle("paidMessage", args: [["refund": true, "byAccount": true, "stars": 20, "peer": "Bex"]])
+-    expect(state("output") == "You refunded 20 Stars to Bex")
++    expect(state("output") == [["text": "You refunded 20 Stars to Bex"]])
+     handle("paidMessage", args: [["refund": false, "byAccount": false, "stars": 15, "author": "Ada"]])
+-    expect(state("output") == "Ada changed price to 15 Stars per message")
++    expect(state("output") == [["text": "Ada", "link": "author"], ["text": " changed price to 15 Stars per message"]])
+ }
+ 
+ test "suggested refunds preserve deletion priority and linked channel capabilities" {
+     handle("suggestedPostRefund", args: [["userInitiated": false, "monoforum": true, "canManageLinked": true]])
+-    expect(state("output") == "Suggested post was refunded because the message was deleted")
++    expect(state("output") == [["text": "Suggested post was refunded because the message was deleted"]])
+     handle("suggestedPostRefund", args: [["userInitiated": true, "monoforum": true, "canManageLinked": true]])
+-    expect(state("output") == "Suggested post was refunded because the user didn't have enough funds")
++    expect(state("output") == [["text": "Suggested post was refunded because the user didn't have enough funds"]])
+     handle("suggestedPostRefund", args: [["userInitiated": true, "monoforum": false, "canManageLinked": true]])
+-    expect(state("output") == "Suggested post was refunded due to insufficient balance")
++    expect(state("output") == [["text": "Suggested post was refunded due to insufficient balance"]])
+     handle("suggestedPostSuccess", args: [["channel": "Test", "amount": "2 TON"]])
+-    expect(state("output") == "**Test** received **2 TON** for publishing this post")
++    expect(state("output") == [["text": "Test", "bold": true], ["text": " received "], ["text": "2 TON", "bold": true], ["text": " for publishing this post"]])
+ }
+ 
+ test "an approved post tells its sender when it appears, what it costs, when the channel is paid and when the price comes back" {
+     handle("suggestedPostStatus", args: [["approved": true, "peer": "Ada News", "date": 1768478400, "amount": "20 Stars", "currency": "stars", "canManage": false, "incoming": true]])
+-    expect(state("output") == "**🤝 Agreement reached!**\n\n📅 Your post will be automatically published on Ada News " + postDate(1768478400) + ".\n\n💰 You have been charged 20 Stars.\n\n⌛️ Ada News will receive your Stars once the post has been live for 24 hours.\n\n🔁 If Ada News removes the post before it has been live for 24 hours, your Stars will be refunded.")
++    expect(state("output") == [["text": "🤝 Agreement reached!", "bold": true], ["text": "\n\n📅 Your post will be automatically published on Ada News " + postDate(1768478400) + ".\n\n💰 You have been charged 20 Stars.\n\n⌛️ Ada News will receive your Stars once the post has been live for 24 hours.\n\n🔁 If Ada News removes the post before it has been live for 24 hours, your Stars will be refunded."]])
+     handle("suggestedPostStatus", args: [["approved": true, "peer": "Ada News", "date": nil, "amount": "2 TON", "currency": "ton", "canManage": false, "incoming": true]])
+-    expect(state("output") == "**🤝 Agreement reached!**\n\n💰 You have been charged 2 TON.\n\n⌛️ Ada News will receive TON once the post has been live for 24 hours.\n\n🔁 If Ada News removes the post before it has been live for 24 hours, your TON will be refunded.")
++    expect(state("output") == [["text": "🤝 Agreement reached!", "bold": true], ["text": "\n\n💰 You have been charged 2 TON.\n\n⌛️ Ada News will receive TON once the post has been live for 24 hours.\n\n🔁 If Ada News removes the post before it has been live for 24 hours, your TON will be refunded."]])
+ }
+ 
+ test "an approved post tells the channel that the user pays" {
+     handle("suggestedPostStatus", args: [["approved": true, "peer": "Ada News", "date": 1768478400, "amount": "20 Stars", "currency": "stars", "canManage": true, "incoming": false]])
+-    expect(state("output") == "**🤝 Agreement reached!**\n\n📅 The post will be automatically published on Ada News " + postDate(1768478400) + ".\n\n💰 The user has been charged 20 Stars.\n\n⌛️ Ada News will receive Stars once the post has been live for 24 hours.\n\n🔁 If Ada News removes the post before it has been live for 24 hours, the user's Stars will be refunded.")
++    expect(state("output") == [["text": "🤝 Agreement reached!", "bold": true], ["text": "\n\n📅 The post will be automatically published on Ada News " + postDate(1768478400) + ".\n\n💰 The user has been charged 20 Stars.\n\n⌛️ Ada News will receive Stars once the post has been live for 24 hours.\n\n🔁 If Ada News removes the post before it has been live for 24 hours, the user's Stars will be refunded."]])
+     handle("suggestedPostStatus", args: [["approved": true, "peer": "Ada News", "date": nil, "amount": "2 TON", "currency": "ton", "canManage": true, "incoming": false]])
+-    expect(state("output") == "**🤝 Agreement reached!**\n\n💰 The user has been charged 2 TON.\n\n⌛️ Ada News will receive TON once the post has been live for 24 hours.\n\n🔁 If Ada News removes the post before it has been live for 24 hours, the user's TON will be refunded.")
++    expect(state("output") == [["text": "🤝 Agreement reached!", "bold": true], ["text": "\n\n💰 The user has been charged 2 TON.\n\n⌛️ Ada News will receive TON once the post has been live for 24 hours.\n\n🔁 If Ada News removes the post before it has been live for 24 hours, the user's TON will be refunded."]])
+ }
+ 
+ test "an approved free post speaks of no payment" {
+     expect(split(postDate(1768478400), " at ")[0] == "Jan " + str(dateParts(1768478400).day))
+     handle("suggestedPostStatus", args: [["approved": true, "peer": "Ada News", "date": 1768478400, "amount": nil, "currency": nil, "canManage": false, "incoming": true]])
+-    expect(state("output") == "**🤝 Agreement reached!**\n\n📅 Your post will be automatically published on Ada News " + postDate(1768478400) + ".")
++    expect(state("output") == [["text": "🤝 Agreement reached!", "bold": true], ["text": "\n\n📅 Your post will be automatically published on Ada News " + postDate(1768478400) + "."]])
+     handle("suggestedPostStatus", args: [["approved": true, "peer": "Ada News", "date": 1768478400, "amount": nil, "currency": nil, "canManage": true, "incoming": false]])
+-    expect(state("output") == "**🤝 Agreement reached!**\n\n📅 The post will be automatically published on Ada News " + postDate(1768478400) + ".")
++    expect(state("output") == [["text": "🤝 Agreement reached!", "bold": true], ["text": "\n\n📅 The post will be automatically published on Ada News " + postDate(1768478400) + "."]])
+     handle("suggestedPostStatus", args: [["approved": true, "peer": "Ada News", "date": nil, "amount": nil, "currency": nil, "canManage": false, "incoming": true]])
+-    expect(state("output") == "**🤝 Agreement reached!**")
++    expect(state("output") == [["text": "🤝 Agreement reached!", "bold": true]])
+ }
+ 
+ test "a rejected post shows the comment and who rejected it" {
+     handle("suggestedPostStatus", args: [["approved": false, "lowBalance": false, "peer": "Ada News", "comment": "Not this week", "canManage": false, "incoming": true]])
+-    expect(state("output") == "**❌ Rejected**\n\n**Ada News** rejected your message with the comment:\n\nNot this week")
++    expect(state("output") == [["text": "❌ Rejected", "bold": true], ["text": "\n\n"], ["text": "Ada News", "bold": true], ["text": " rejected your message with the comment:\n\nNot this week"]])
+     handle("suggestedPostStatus", args: [["approved": false, "lowBalance": false, "peer": "Ada News", "comment": " ", "canManage": false, "incoming": true]])
+-    expect(state("output") == "**❌ Rejected**\n\n**Ada News** rejected your post.")
++    expect(state("output") == [["text": "❌ Rejected", "bold": true], ["text": "\n\n"], ["text": "Ada News", "bold": true], ["text": " rejected your post."]])
+     handle("suggestedPostStatus", args: [["approved": false, "lowBalance": false, "peer": "Ada News", "comment": "Not this week", "canManage": true, "incoming": false]])
+-    expect(state("output") == "**❌ Rejected**\n\nYou rejected the post with the following comment:\n\nNot this week")
++    expect(state("output") == [["text": "❌ Rejected", "bold": true], ["text": "\n\nYou rejected the post with the following comment:\n\nNot this week"]])
+     handle("suggestedPostStatus", args: [["approved": false, "lowBalance": false, "peer": "Ada News", "comment": nil, "canManage": true, "incoming": false]])
+-    expect(state("output") == "**❌ Rejected**\n\nYou rejected the post.")
++    expect(state("output") == [["text": "❌ Rejected", "bold": true], ["text": "\n\nYou rejected the post."]])
+ }
+ 
+ test "a post without enough funds names whose balance is short and in which currency" {
+     handle("suggestedPostStatus", args: [["approved": false, "lowBalance": true, "peer": "Ada News", "currency": "stars", "canManage": false, "incoming": true]])
+-    expect(state("output") == "**⚠️ Transaction failed**\n\n**Ada News** was unable to post your message, because you did not have enough Stars.")
++    expect(state("output") == [["text": "⚠️ Transaction failed", "bold": true], ["text": "\n\n"], ["text": "Ada News", "bold": true], ["text": " was unable to post your message, because you did not have enough Stars."]])
+     handle("suggestedPostStatus", args: [["approved": false, "lowBalance": true, "peer": "Ada News", "currency": "ton", "canManage": false, "incoming": true]])
+-    expect(state("output") == "**⚠️ Transaction failed**\n\n**Ada News** was unable to post your message, because you did not have enough TON.")
++    expect(state("output") == [["text": "⚠️ Transaction failed", "bold": true], ["text": "\n\n"], ["text": "Ada News", "bold": true], ["text": " was unable to post your message, because you did not have enough TON."]])
+     handle("suggestedPostStatus", args: [["approved": false, "lowBalance": true, "peer": "Ada News", "currency": "stars", "canManage": true, "incoming": false]])
+-    expect(state("output") == "**⚠️ Transaction failed**\n\n**Ada News** was unable to post the message, because the user did not have enough Stars.")
++    expect(state("output") == [["text": "⚠️ Transaction failed", "bold": true], ["text": "\n\n"], ["text": "Ada News", "bold": true], ["text": " was unable to post the message, because the user did not have enough Stars."]])
+     handle("suggestedPostStatus", args: [["approved": false, "lowBalance": true, "peer": "Ada News", "currency": "ton", "canManage": true, "incoming": false]])
+-    expect(state("output") == "**⚠️ Transaction failed**\n\n**Ada News** was unable to post the message, because the user did not have enough TON.")
++    expect(state("output") == [["text": "⚠️ Transaction failed", "bold": true], ["text": "\n\n"], ["text": "Ada News", "bold": true], ["text": " was unable to post the message, because the user did not have enough TON."]])
+ }
+ 
+-test "free-message notice preserves the exact peer link range" {
++test "free-message notice links the peer" {
+     handle("noPaidMessages", args: [["byAccount": false, "peer": "👩🏽‍💻"]])
+-    expect(state("output").text == "👩🏽‍💻 used your link to message you for free")
+-    expect(state("output").start == 0 && state("output").length == 7)
++    expect(state("output") == [["text": "👩🏽‍💻", "link": "0"], ["text": " used your link to message you for free"]])
+     handle("noPaidMessages", args: [["byAccount": true, "peer": "Ada"]])
+-    expect(state("output").text == "You used Ada’s link to message for free")
+-    expect(state("output").start == 9 && state("output").length == 3)
++    expect(state("output") == [["text": "You used "], ["text": "Ada", "link": "0"], ["text": "’s link to message for free"]])
+ }
+ 
+ test "wallet request captions keep status precedence for named and unnamed requests" {
+     handle("walletRequest", args: [["flags": 12, "dapp": "Example"]])
+-    expect(state("output") == "Wallet request from Example declined")
++    expect(state("output") == [["text": "Wallet request from Example declined"]])
+     handle("walletRequest", args: [["flags": 4]])
+-    expect(state("output") == "Wallet request accepted")
++    expect(state("output") == [["text": "Wallet request accepted"]])
+     handle("walletRequest", args: [["flags": 0, "dapp": ""]])
+-    expect(state("output") == "Wallet request from ")
++    expect(state("output") == [["text": "Wallet request from "]])
+     handle("walletRequest", args: [["flags": -2147483640, "dapp": "Example"]])
+-    expect(state("output") == "Wallet request from Example declined")
++    expect(state("output") == [["text": "Wallet request from Example declined"]])
+ }
+ 
+ test "GRAM transfers expose provider emphasis and normalized comments" {
+     handle("gramTransfer", args: [["incoming": true, "unknown": true, "peer": "Ada", "amount": "3 GRAM",
+         "provider": "Example", "comment": "  🎁\n"]])
+-    expect(state("output").text == "You bought 3 GRAM via Example")
+-    expect(state("output").provider == "Example" && state("output").comment == "🎁")
++    expect(state("output").text == [["text": "You bought "], ["text": "3 GRAM", "link": "strong"], ["text": " via "], ["text": "Example", "link": "strong"]])
++    expect(state("output").comment == "🎁")
+     expect(state("output").name == "UNKNOWN USER")
+     handle("gramTransfer", args: [["incoming": true, "unknown": true, "peer": "Ada", "amount": "3 GRAM",
+         "provider": "", "comment": "\t\n"]])
+-    expect(state("output").text == "Someone sent you 3 GRAM" && state("output").provider == nil && state("output").comment == nil)
++    expect(state("output").text == [["text": "Someone sent you "], ["text": "3 GRAM", "link": "strong"]] && state("output").comment == nil)
+     handle("gramTransfer", args: [["incoming": false, "unknown": false, "peer": "Ada", "amount": "3 GRAM",
+         "provider": "Example"]])
+-    expect(state("output").text == "You sent Ada 3 GRAM" && state("output").provider == nil && state("output").name == "Ada")
++    expect(state("output").text == [["text": "You sent "], ["text": "Ada", "link": "0"], ["text": " "], ["text": "3 GRAM", "link": "strong"]] && state("output").name == "Ada")
+     handle("gramFiat", args: [["value": "$4"]])
+-    expect(state("output") == " ($4)")
++    expect(state("output") == [["text": " ($4)"]])
+ }
+ 
+ test "a period named in a service message, from seconds to years" {
+@@ -527,8 +524,98 @@ test "The ribbon of a collectible says burned, sold or gift" {
+ 
+ test "giveaway notices write a thousand and more with a separator and leave the name alone" {
+     handle("giveawayStarted", args: [["author": "Club 10000", "stars": 10000]])
+-    expect(state("output") == "Club 10000 just started a giveaway of " + formatNumber(10000) + " Telegram Stars for its followers.")
++    expect(state("output") == [["text": "Club 10000", "link": "author"], ["text": " just started a giveaway of " + formatNumber(10000) + " Telegram Stars for its followers."]])
+     expect(count(formatNumber(10000)) > 5)
+     handle("giveawayResults", args: [["stars": true, "winners": 1500, "unclaimed": 2300]])
+-    expect(contains(state("output"), formatNumber(1500)) && contains(state("output"), formatNumber(2300)))
++    expect(state("output")[0] == ["text": formatNumber(1500), "bold": true] && contains(state("output")[1].text, "\n" + formatNumber(2300) + " "))
++}
++
++test "amounts, names and the purpose of a payment stay letter for letter" {
++    handle("paymentSent", args: [["hasInvoice": true, "invoicePeer": "**[a](b)**", "title": "{{0}} **", "amount": "$42", "currency": "USD"]])
++    expect(state("output").text == [["text": "You have successfully transferred "], ["text": "$42", "bold": true], ["text": " to "], ["text": "**[a](b)**", "bold": true], ["text": " for "], ["text": "{{0}} **", "bold": true]])
++    handle("suggestedPostSuccess", args: [["channel": "{{1}}", "amount": "2 TON"]])
++    expect(state("output") == [["text": "{{1}}", "bold": true], ["text": " received "], ["text": "2 TON", "bold": true], ["text": " for publishing this post"]])
++    handle("suggestedPostStatus", args: [["lowBalance": false, "peer": "**[a](b)**", "comment": "**no** {{0}}", "incoming": true]])
++    expect(state("output") == [["text": "❌ Rejected", "bold": true], ["text": "\n\n"], ["text": "**[a](b)**", "bold": true], ["text": " rejected your message with the comment:\n\n**no** {{0}}"]])
++}
++
++test "a gift for Stars says who paid what for whom" {
++    handle("starGift", args: [["byAccount": true, "own": true, "chat": true, "price": 50]])
++    expect(state("output") == [["text": "You bought a gift for 50 Stars"]])
++    handle("starGift", args: [["byAccount": true, "chat": true, "price": 50, "upgradeStars": 25]])
++    expect(state("output") == [["text": "You sent a gift for 75 Stars"]])
++    handle("starGift", args: [["byAccount": true, "price": 50, "upgradeStars": 25, "separate": true]])
++    expect(state("output") == [["text": "50 Stars gift sent"]])
++    handle("starGift", args: [["byAccount": true, "price": 50, "upgradeStars": 25, "prepaid": true]])
++    expect(state("output") == [["text": "You sent an upgrade worth 25 Stars for the gift"]])
++    handle("starGift", args: [["byAccount": true, "chat": true, "recipient": "**[a](b)**", "price": 50, "upgradeStars": 25, "prepaid": true]])
++    expect(state("output") == [["text": "You sent an upgrade worth "], ["text": "25 Stars", "bold": true], ["text": " for the gift to "], ["text": "**[a](b)**", "bold": true]])
++    handle("starGift", args: [["byAccount": true, "chat": true, "recipient": "Bob", "sender": "Me", "senderIsAccount": true, "price": 50, "upgradeStars": 25, "prepaid": true]])
++    expect(state("output") == [["text": "You sent an upgrade worth "], ["text": "25 Stars", "bold": true], ["text": " for the gift "], ["text": "Bob", "bold": true], ["text": " received from you"]])
++    handle("starGift", args: [["byAccount": true, "chat": true, "recipient": "Bob", "sender": "{{1}}", "price": 50, "upgradeStars": 25, "prepaid": true]])
++    expect(state("output") == [["text": "You sent an upgrade worth "], ["text": "25 Stars", "bold": true], ["text": " for the gift "], ["text": "Bob", "bold": true], ["text": " received from "], ["text": "{{1}}", "bold": true]])
++    handle("starGift", args: [["author": "Ada", "chat": true, "price": 50, "auction": true]])
++    expect(state("output") == [["text": "You've successfully bought a gift in the auction for 50 Stars"]])
++    handle("starGift", args: [["author": "Ada", "chat": true, "sender": "Bob", "price": 50, "upgradeStars": 25, "prepaid": true]])
++    expect(state("output") == [["text": "Ada", "bold": true, "link": "author"], ["text": " sent an upgrade worth "], ["text": "25 Stars", "bold": true], ["text": " for the gift you received from "], ["text": "Bob", "bold": true]])
++    handle("starGift", args: [["author": "Ada", "chat": true, "price": 50, "upgradeStars": 25, "prepaid": true]])
++    expect(state("output") == [["text": "Ada", "bold": true, "link": "author"], ["text": " sent an upgrade worth "], ["text": "25 Stars", "bold": true], ["text": " for the gift"]])
++    handle("starGift", args: [["author": "Ada", "price": 50, "upgradeStars": 25, "prepaid": true]])
++    expect(state("output") == [["text": "Ada", "link": "author"], ["text": " sent an upgrade worth 25 Stars for the gift"]])
++    handle("starGift", args: [["author": "News", "chat": true, "price": 50, "sender": "Ada", "senderTitle": "Ada Lee", "channel": "**News**"]])
++    expect(state("output") == [["text": "Ada Lee sent a gift to **News** for 50 Stars"]])
++    handle("starGift", args: [["author": "**[a](b)**", "chat": true, "price": 50]])
++    expect(state("output") == [["text": "**[a](b)**", "link": "author"], ["text": " sent you a gift for 50 Stars"]])
++}
++
++test "a unique gift says how it came to its owner" {
++    handle("uniqueGift", args: [["crafted": true, "price": "5 Stars"]])
++    expect(state("output") == [["text": "You crafted a new unique collectible"]])
++    handle("uniqueGift", args: [["bought": true, "byAccount": true, "price": "5 Stars"]])
++    expect(state("output") == [["text": "You bought this gift for "], ["text": "5 Stars", "bold": true]])
++    handle("uniqueGift", args: [["offer": true, "byAccount": true, "name": "Ada", "gift": "**Cake** #1", "price": "5 Stars"]])
++    expect(state("output") == [["text": "You sold "], ["text": "**Cake** #1", "bold": true], ["text": " to Ada for 5 Stars"]])
++    handle("uniqueGift", args: [["offer": true, "name": "Ada", "named": true, "gift": "Cake #1", "price": "5 Stars"]])
++    expect(state("output") == [["text": "You bought "], ["text": "Cake #1", "bold": true], ["text": " from "], ["text": "Ada", "link": "author"], ["text": " for 5 Stars"]])
++    handle("uniqueGift", args: [["byAccount": true, "name": "**[a](b)**", "gift": "Cake #1", "price": "5 Stars"]])
++    expect(state("output") == [["text": "You bought "], ["text": "Cake #1", "bold": true], ["text": " for "], ["text": "5 Stars", "bold": true], ["text": " and gifted it to **[a](b)**"]])
++    handle("uniqueGift", args: [["name": "Ada", "named": true, "gift": "Cake #1", "price": "5 Stars"]])
++    expect(state("output") == [["text": "Ada", "link": "author"], ["text": " bought "], ["text": "Cake #1", "bold": true], ["text": " for "], ["text": "5 Stars", "bold": true], ["text": " and gifted it to you"]])
++    handle("uniqueGift", args: [["upgrade": true, "byAccount": true, "prepaid": true, "name": "Ada"]])
++    expect(state("output") == [["text": "You unpacked the gift that Ada helped upgrade"]])
++    handle("uniqueGift", args: [["upgrade": true, "byAccount": true, "name": "Ada"]])
++    expect(state("output") == [["text": "You turned the gift from Ada into a unique collectible"]])
++    handle("uniqueGift", args: [["upgrade": true, "prepaid": true, "name": "Ada"]])
++    expect(state("output") == [["text": "Ada unboxed the gift that you helped upgrade"]])
++    handle("uniqueGift", args: [["upgrade": true, "sent": true, "name": "Ada"]])
++    expect(state("output") == [["text": "Ada turned the gift into a unique collectible"]])
++    handle("uniqueGift", args: [["upgrade": true, "name": "Ada"]])
++    expect(state("output") == [["text": "Ada turned the gift from you into a unique collectible"]])
++    handle("uniqueGift", args: [["assigned": true, "transferred": true, "gift": "**Cake** #10,000"]])
++    expect(state("output") == [["text": "You started displaying "], ["text": "**Cake** #10,000", "bold": true], ["text": " on your Telegram profile page."]])
++    handle("uniqueGift", args: [["transferred": true, "byAccount": true]])
++    expect(state("output") == [["text": "You transferred a unique collectible"]])
++    handle("uniqueGift", args: [["transferred": true, "name": "Ada"]])
++    expect(state("output") == [["text": "Ada transferred a unique collectible to you"]])
++    handle("uniqueGift", args: [["name": "Ada"]])
++    expect(state("output") == [])
++}
++
++test "an offer for a gift puts the other side, the gift and the price in the order of the sentence" {
++    handle("giftOffer", args: [["expired": true, "byAccount": true, "peer": "**[a](b)**", "gift": "Cake #1", "price": "5 Stars"]])
++    expect(state("output") == [["text": "The offer from "], ["text": "**[a](b)**", "bold": true], ["text": " to buy your "], ["text": "Cake #1", "bold": true], ["text": " for 5 Stars has expired."]])
++    handle("giftOffer", args: [["expired": true, "peer": "**[a](b)**", "gift": "Cake #1", "price": "5 Stars"]])
++    expect(state("output") == [["text": "**[a](b)**", "bold": true], ["text": " didn't respond to your offer for "], ["text": "Cake #1", "bold": true], ["text": " - your 5 Stars have been refunded."]])
++    handle("giftOffer", args: [["declined": true, "byAccount": true, "peer": "**[a](b)**", "gift": "Cake #1", "price": "5 Stars"]])
++    expect(state("output") == [["text": "The offer from "], ["text": "**[a](b)**", "bold": true], ["text": " to buy your "], ["text": "Cake #1", "bold": true], ["text": " for 5 Stars has been rejected."]])
++    handle("giftOffer", args: [["declined": true, "peer": "**[a](b)**", "gift": "Cake #1", "price": "5 Stars"]])
++    expect(state("output") == [["text": "**[a](b)**", "bold": true], ["text": " rejected your offer for Cake #1 — your "], ["text": "5 Stars", "bold": true], ["text": " have been refunded"]])
++    handle("giftOffer", args: [["byAccount": true, "peer": "**[a](b)**", "gift": "Cake #1", "price": "5 Stars"]])
++    expect(state("output") == [["text": "You offered "], ["text": "5 Stars", "bold": true], ["text": " for "], ["text": "**[a](b)**'s", "bold": true], ["text": " gift "], ["text": "Cake #1", "bold": true], ["text": "."]])
++    handle("giftOffer", args: [["peer": "**[a](b)**", "gift": "Cake #1", "price": "5 Stars"]])
++    expect(state("output") == [["text": "**[a](b)** offered you "], ["text": "5 Stars", "bold": true], ["text": " for your gift "], ["text": "Cake #1", "bold": true], ["text": "."]])
++    handle("onchainOffer", args: [["accepted": true, "price": "5 Grams", "gift": "Cake #1"]])
++    expect(state("output") == [["text": "Your offer of "], ["text": "5 Grams", "bold": true], ["text": " for\n"], ["text": "Cake #1", "bold": true], ["text": " was accepted"]])
++    handle("onchainOffer", args: [["price": "5 Grams"]])
++    expect(state("output") == [["text": "On-chain gift offer · 5 Grams"]])
+ }
+diff --git a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ChatServicePresentation.swift b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ChatServicePresentation.swift
+index ecb3d3d4..792e49f2 100644
+--- a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ChatServicePresentation.swift
++++ b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ChatServicePresentation.swift
+@@ -59,15 +59,41 @@ public enum ChatServicePresentation {
+         }
+     }
+ 
+-    public static func suggestedPost(_ action: TelegramMediaActionType, in message: EngineRawMessage, accountPeerId: EnginePeer.Id) -> String? {
++    public static func starGift(_ message: EngineMessage, authorName: String, accountPeerId: EnginePeer.Id, price: Int64, upgradeStars: Int64?, prepaid: Bool, upgradeSeparate: Bool,
++                                auctionAcquired: Bool, senderId: EnginePeer.Id?, peerId: EnginePeer.Id?, chat: Bool, recipient: EnginePeer? = nil) -> Value? {
++        let sender = senderId.flatMap { message.peers[$0] }
++        func name(_ title: String?) -> Value { title.map(Value.string) ?? .null }
++        return resolve("starGift", [
++            "author": .string(authorName), "byAccount": .bool(message.author?.id == accountPeerId), "own": .bool(message.id.peerId == accountPeerId), "chat": .bool(chat),
++            "price": .int(Int(price)), "upgradeStars": upgradeStars.map { .int(Int($0)) } ?? .null, "prepaid": .bool(prepaid), "separate": .bool(upgradeSeparate), "auction": .bool(auctionAcquired),
++            "sender": name(sender?.compactDisplayTitle), "senderTitle": name(sender?.displayTitle), "senderIsAccount": .bool(senderId == accountPeerId), "senderIsAuthor": .bool(senderId == message.author?.id),
++            "recipient": name(recipient?._asPeer().compactDisplayTitle), "channel": name(peerId.flatMap { message.peers[$0] }?.displayTitle)
++        ])
++    }
++
++    public static func giftOffer(_ action: TelegramMediaActionType, in message: EngineRawMessage, byAccount: Bool) -> Value? {
++        var facts: [String: Value] = ["peer": .string(message.peers[message.id.peerId]?.compactDisplayTitle ?? ""), "byAccount": .bool(byAccount)]
++        let offer: (gift: StarGift, amount: CurrencyAmount)
++        switch action {
++        case let .starGiftPurchaseOffer(gift, amount, _, _, _): offer = (gift, amount)
++        case let .starGiftPurchaseOfferDeclined(gift, amount, hasExpired):
++            offer = (gift, amount)
++            facts[hasExpired ? "expired" : "declined"] = .bool(true)
++        default: return nil
++        }
++        guard let gift = offer.gift.unique else { return nil }
++        return resolve("giftOffer", facts.merging(["gift": .string("\(gift.title) #\(gift.number)"), "price": .string(offer.amount.fullyFormatted)]) { $1 })
++    }
++
++    public static func suggestedPost(_ action: TelegramMediaActionType, in message: EngineRawMessage, accountPeerId: EnginePeer.Id) -> Value? {
+         let peer = message.peers[message.id.peerId] as? TelegramChannel
+         let linked = peer?.linkedMonoforumId.flatMap { message.peers[$0] as? TelegramChannel }
+         let canManage = Value.bool(linked?.hasPermission(.manageDirect) == true)
+         switch action {
+         case let .suggestedPostSuccess(amount):
+-            return text("suggestedPostSuccess", ["channel": .string(peer?.title ?? ""), "amount": .string(amount.fullyFormatted)])
++            return resolve("suggestedPostSuccess", ["channel": .string(peer?.title ?? ""), "amount": .string(amount.fullyFormatted)])
+         case let .suggestedPostRefund(info):
+-            return text("suggestedPostRefund", ["userInitiated": .bool(info.isUserInitiated), "monoforum": .bool(peer?.isMonoForum == true), "canManageLinked": canManage])
++            return resolve("suggestedPostRefund", ["userInitiated": .bool(info.isUserInitiated), "monoforum": .bool(peer?.isMonoForum == true), "canManageLinked": canManage])
+         case let .suggestedPostApprovalStatus(status):
+             var facts: [String: Value] = ["peer": .string((linked ?? peer)?.title ?? ""), "canManage": canManage, "incoming": .bool(message.effectivelyIncoming(accountPeerId))]
+             switch status {
+@@ -82,7 +108,7 @@ public enum ChatServicePresentation {
+             case let .rejected(.generic, comment):
+                 facts["comment"] = comment.map(Value.string)
+             }
+-            return text("suggestedPostStatus", facts)
++            return resolve("suggestedPostStatus", facts)
+         default: return nil
+         }
+     }
+diff --git a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ChatTextComposer.swift b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ChatTextComposer.swift
+index fee56962..0620f421 100644
+--- a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ChatTextComposer.swift
++++ b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ChatTextComposer.swift
+@@ -29,9 +29,11 @@ public final class ChatTextComposer {
+         append(string: string, color: color, font: font)
+     }
+ 
+-    public convenience init(boldMarked text: String, color: PlatformColor? = nil, font: LoomFont, bold: LoomFont) {
+-        self.init(text, color: color, font: font)
+-        detectBoldColorInString(with: bold)
++    public convenience init(runs: Value?, color: PlatformColor? = nil, font: LoomFont, bold: LoomFont) {
++        self.init()
++        for case let .record(run) in runs?.asList ?? [] {
++            append(string: run["text"]?.asString, color: color, font: run["bold"]?.isTruthy == true ? bold : font)
++        }
+     }
+ 
+     public static func sticker(_ item: InlineStickerItem, text: String = ChatListPreviewText.clown, color: PlatformColor? = nil, font: LoomFont = .normal(.text)) -> ChatTextComposer {
+@@ -104,19 +106,6 @@ public final class ChatTextComposer {
+         return range
+     }
+ 
+-    public func detectBoldColorInString(with font: LoomFont) {
+-        let plan = ChatBoldPlan(string)
+-        guard plan.plain.utf16.count < storage.length else { return }
+-        var kept: [Cell] = []
+-        kept.reserveCapacity(plan.plain.utf16.count)
+-        for piece in plan.pieces {
+-            kept.append(contentsOf: cells[piece.source])
+-            if piece.bold { for index in piece.range { kept[index].font = font } }
+-        }
+-        storage.setString(plan.plain)
+-        cells = kept
+-    }
+-
+     public func insertEmbedded(_ item: InlineStickerItem, for symbol: String) {
+         let range = storage.range(of: symbol)
+         guard range.location != NSNotFound else { return }
+diff --git a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ChatTextSpans.swift b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ChatTextSpans.swift
+index b305353d..f1c168c7 100644
+--- a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ChatTextSpans.swift
++++ b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ChatTextSpans.swift
+@@ -364,16 +364,6 @@ public struct ChatTextSpans {
+         }
+     }
+ 
+-    public init(boldMarked text: String, color: PlatformColor, font: LoomFont, bold: LoomFont) {
+-        let plan = ChatBoldPlan(text)
+-        var styled = StyleMarks()
+-        for piece in plan.pieces where piece.bold { styled.add(piece.range, flags: 65) }
+-        let plain = plan.plain
+-        let runs = styled.runs()
+-        let faces = LoomCoreTextBackend.NativeFaces(bold: bold, italic: .italic(font.pointSize), boldItalic: bold, mono: .code(font.pointSize))
+-        self.init(runs.isEmpty ? LoomParsedSpans(plain: plain) : LoomParsedSpans(LoomRichText(string: plain, runs: runs)), color: color, font: font, faces: faces)
+-    }
+-
+     struct StyleMarks {
+         var raw: [Int32] = [], inks: [String] = [], quotes: [LoomQuote] = []
+         private var inkMap: [String: Int32] = [:], quoteMap: [LoomQuote: Int32] = [:]
+@@ -553,27 +543,3 @@ public struct ChatTextSpans {
+         return host.withFills(fills, backgroundFills: strokes)
+     }
+ }
+-
+-struct ChatBoldPlan {
+-    typealias Piece = (source: Range<Int>, range: Range<Int>, bold: Bool)
+-    let plain: String, pieces: [Piece]
+-
+-    init(_ text: String) {
+-        let length = text.utf16.count
+-        if !text.utf8.contains(42) {
+-            plain = text
+-            pieces = [(source: 0 ..< length, range: 0 ..< length, bold: false)]
+-            return
+-        }
+-        let input = Array(text.utf8)
+-        var output = [Int64](repeating: 0, count: 2 + 4 * (length / 2 + 1))
+-        let state = telegram_bold_mark_plan(0, input, input.count, &output, output.count * 8)
+-        precondition(state == TELEGRAM_RUST_DONE)
+-        let source = text as NSString
+-        pieces = (0 ..< Int(output[0])).map { i in
+-            let at = 2 + 4 * i, start = Int(output[at]), range = Int(output[at + 1]) ..< Int(output[at + 2])
+-            return (source: start ..< (start + range.count), range: range, bold: output[at + 3] != 0)
+-        }
+-        plain = pieces.map { source.substring(with: NSRange($0.source)) }.joined()
+-    }
+-}
+diff --git a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceText/GiftServiceText.swift b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceText/GiftServiceText.swift
+index 18ef94ab..48e4ddfd 100644
+--- a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceText/GiftServiceText.swift
++++ b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceText/GiftServiceText.swift
+@@ -1,3 +1,4 @@
++import LoomApp
+ import TelegramCore
+ import CurrencyFormat
+ 
+@@ -14,11 +15,10 @@ extension ServiceTextContext {
+             }
+         case let .starGift(gift, _, _, _, _, _, _, _, _, upgradeStars, _, isPrepaidUpgrade, _, peerId, senderId, _, _, _, upgradeSeparate, auctionAcquired, _, _):
+             if let gift = gift.generic {
+-                text = genericStarGiftServiceText(
+-                    EngineMessage(message), authorName: authorName, accountPeerId: accountPeerId, authoredByAccount: authorId == accountPeerId,
+-                    price: gift.price, upgradeStars: upgradeStars, prepaid: isPrepaidUpgrade, upgradeSeparate: upgradeSeparate,
+-                    auctionAcquired: auctionAcquired, senderId: senderId, peerId: peerId, style: .preview
+-                )
++                text = ChatServicePresentation.plain(ChatServicePresentation.starGift(
++                    EngineMessage(message), authorName: authorName, accountPeerId: accountPeerId, price: gift.price, upgradeStars: upgradeStars, prepaid: isPrepaidUpgrade,
++                    upgradeSeparate: upgradeSeparate, auctionAcquired: auctionAcquired, senderId: senderId, peerId: peerId, chat: false
++                )) ?? ""
+             }
+         case let .starGiftUnique(gift, isUpgrade, isTransferred, _, _, _, _, isPrepaidUpgrade, _, senderId, _, _, _, _, _, _, _, _, isCrafted, giftText, _, _):
+ 
+@@ -27,120 +27,20 @@ extension ServiceTextContext {
+             if case let .unique(gift) = gift {
+                 if let giftText, !giftText.isEmpty {
+                     text = giftText
+-                } else if isCrafted {
+-                    text = L.chatService.craftedUniqueCollectible
+-                } else if isTransferred {
+-                    text = uniqueGiftTransferServiceText(peerName: authorName, authoredByAccount: authorId == accountPeerId)
+-                } else if isUpgrade {
+-                    text = uniqueGiftUpgradeServiceText(peerName: authorName, authoredByAccount: authorId == accountPeerId, isPrepaid: isPrepaidUpgrade, hasSender: senderId != nil)
++                } else if isCrafted || isTransferred || isUpgrade {
++                    text = ChatServicePresentation.text("uniqueGift", [
++                        "name": .string(authorName), "byAccount": .bool(authorId == accountPeerId), "crafted": .bool(isCrafted), "transferred": .bool(isTransferred),
++                        "upgrade": .bool(isUpgrade && !isTransferred), "prepaid": .bool(isPrepaidUpgrade), "sent": .bool(senderId != nil)
++                    ]) ?? ""
+                 } else {
+                     text = L.chatList.textUniqueGift(gift.title + " #\(gift.number)")
+                 }
+             }
+-        case let .starGiftPurchaseOfferDeclined(gift, amount, hasExpired):
+-            if let gift = gift.unique {
+-                let giftString = "\(gift.title) #\(gift.number)"
+-                let peerName = message.peers[message.id.peerId]?.compactDisplayTitle ?? ""
+-                if hasExpired {
+-                    if authorId == accountPeerId {
+-                        text = L.chat.serviceOfferExpiredYou(peerName, giftString, amount.fullyFormatted)
+-                    } else {
+-                        text = L.chat.serviceOfferExpiredOther(peerName, giftString, amount.fullyFormatted)
+-                    }
+-                } else {
+-                    if authorId == accountPeerId {
+-                        text = L.chat.serviceOfferRejectedYou(peerName, giftString, amount.fullyFormatted)
+-                    } else {
+-                        text = L.chat.serviceOfferRejectedOther(peerName, giftString, amount.fullyFormatted)
+-                    }
+-                }
+-            }
+-        case let .starGiftPurchaseOffer(gift, amount, _, _, _):
+-            if let gift = gift.unique {
+-                let giftString = "\(gift.title) #\(gift.number)"
+-                let peerName = message.peers[message.id.peerId]?.compactDisplayTitle ?? ""
+-                if authorId != accountPeerId {
+-                    text = L.chat.serviceOfferReceivedOffer(peerName, amount.fullyFormatted, giftString)
+-                } else {
+-                    text = L.chat.serviceOfferSentOffer(amount.fullyFormatted, peerName, giftString)
+-                }
+-            }
++        case .starGiftPurchaseOffer, .starGiftPurchaseOfferDeclined:
++            text = ChatServicePresentation.plain(ChatServicePresentation.giftOffer(action, in: message, byAccount: authorId == accountPeerId)) ?? ""
+         default:
+             break
+         }
+         return (text, [])
+     }
+ }
+-
+-
+-public func uniqueGiftTransferServiceText(peerName: String, authoredByAccount: Bool) -> String {
+-    return authoredByAccount ? L.notification.starsGiftTransferYou : L.notification.starsGiftTransfer(peerName)
+-}
+-
+-public func uniqueGiftUpgradeServiceText(peerName: String, authoredByAccount: Bool, isPrepaid: Bool, hasSender: Bool) -> String {
+-    switch (authoredByAccount, isPrepaid, hasSender) {
+-    case (true, true, _): return L.notification.starsGiftUpgradePrepaidYou(peerName)
+-    case (true, false, _): return L.notification.starsGiftUpgradeYou(peerName)
+-    case (false, true, _): return L.notification.starsGiftUpgradePrepaid(peerName)
+-    case (false, false, true): return L.notification.starsGiftUpgradeChannel(peerName)
+-    case (false, false, false): return L.notification.starsGiftUpgrade(peerName)
+-    }
+-}
+-
+-public enum StarGiftServiceTextStyle {
+-    case preview
+-    case chat(recipient: EnginePeer?)
+-}
+-
+-public func genericStarGiftServiceText(
+-    _ message: EngineMessage, authorName: String, accountPeerId: EnginePeer.Id, authoredByAccount: Bool,
+-    price: Int64, upgradeStars: Int64?, prepaid: Bool, upgradeSeparate: Bool,
+-    auctionAcquired: Bool, senderId: EnginePeer.Id?, peerId: EnginePeer.Id?, style: StarGiftServiceTextStyle
+-) -> String {
+-    let finalPrice = price + (upgradeSeparate ? 0 : upgradeStars ?? 0)
+-    if authoredByAccount {
+-        if message.id.peerId == accountPeerId {
+-            return L.notification.starsGiftSelfBought(L.star.listItemCount(Int(finalPrice)))
+-        }
+-        switch style {
+-        case .preview:
+-            if prepaid, let upgradeStars {
+-                return L.chat.starsGiftUpgradeSent(L.star.listItemCount(Int(upgradeStars)))
+-            }
+-            return L.chat.starsGiftSentYou(L.star.listItemCount(Int(finalPrice)))
+-        case let .chat(recipient):
+-            if prepaid, let upgradeStars, let recipient {
+-                let giftValue = L.star.listItemCount(Int(upgradeStars))
+-                let recipientName = recipient._asPeer().compactDisplayTitle
+-                if let senderId, let sender = message.peers[senderId] {
+-                    return senderId == accountPeerId
+-                        ? L.notification.starsGiftUpgradeToSelf(giftValue, recipientName)
+-                        : L.notification.starsGiftUpgradeFromOther(giftValue, recipientName, sender.compactDisplayTitle)
+-                }
+-                return L.notification.starsGiftUpgradeGeneric(giftValue, recipientName)
+-            }
+-            return L.chat.serviceStarGiftSentYou(L.star.listItemCount(Int(finalPrice)))
+-        }
+-    }
+-
+-    if auctionAcquired {
+-        return L.notification.starsGiftSelfAuctionBought(L.star.listItemCount(Int(price)))
+-    }
+-    if prepaid, let upgradeStars {
+-        let stars = L.star.listItemCount(Int(upgradeStars))
+-        switch style {
+-        case .preview:
+-            return L.chat.starsGiftUpgradeSentBy(authorName, stars)
+-        case .chat:
+-            if let senderId, senderId != accountPeerId, let sender = message.peers[senderId] {
+-                return L.chat.starsGiftUpgradeOther(authorName, stars, sender.compactDisplayTitle)
+-            }
+-            return L.chat.starsGiftUpgradeSelf(authorName, stars)
+-        }
+-    }
+-    let stars = L.star.listItemCount(Int(finalPrice))
+-    if let senderId, let sender = message.peers[senderId], let peerId, let recipient = message.peers[peerId] {
+-        return L.chat.serviceStarGiftChannelSelt(sender.displayTitle, recipient.displayTitle, stars)
+-    }
+-    return L.chat.serviceStarGiftSent(authorName, stars)
+-}
+diff --git a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceText/PaymentServiceText.swift b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceText/PaymentServiceText.swift
+index f54a08b1..d89e42fb 100644
+--- a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceText/PaymentServiceText.swift
++++ b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceText/PaymentServiceText.swift
+@@ -73,7 +73,7 @@ extension ServiceTextContext {
+                 text = dappName.map { L.chat.serviceWalletRequestFrom($0) } ?? L.chat.serviceWalletRequest
+             }
+         case .suggestedPostSuccess, .suggestedPostRefund:
+-            text = ChatServicePresentation.suggestedPost(action, in: message, accountPeerId: accountPeerId) ?? ""
++            text = ChatServicePresentation.plain(ChatServicePresentation.suggestedPost(action, in: message, accountPeerId: accountPeerId)) ?? ""
+         case .noPaidMessagesTokenUsed:
+             let peerName = message.peers[message.id.peerId]?.compactDisplayTitle ?? ""
+             let serviceText = noPaidMessagesTokenUsedText(peerName: peerName, isAuthor: authorId == accountPeerId)
+diff --git a/packages/ChatModeTypes/Sources/ChatModeTypes/Strings+ChatModeTypes.swift b/packages/ChatModeTypes/Sources/ChatModeTypes/Strings+ChatModeTypes.swift
+index 9cd749de..1ee4d2b1 100644
+--- a/packages/ChatModeTypes/Sources/ChatModeTypes/Strings+ChatModeTypes.swift
++++ b/packages/ChatModeTypes/Sources/ChatModeTypes/Strings+ChatModeTypes.swift
+@@ -70,13 +70,7 @@ enum L {
+         static func serviceGroupUpdatedPinnedMessage1(_ p1: String, _ p2: String) -> String { Localization.translate(key: "Chat.Service.Group.UpdatedPinnedMessage1", hash: 0x1e7f98603d7db9f0, [p1, p2]) }
+         static func serviceItemBoughtViaProvider(_ p1: String, _ p2: String) -> String { Localization.translate(key: "Chat.ServiceItem.BoughtViaProvider", hash: 0x2a7821d73c08e120, [p1, p2]) }
+         static var serviceOfferExpired: String { Localization.translate(key: "Chat.Service.Offer.Expired", hash: 0x6d8c58b96f2832da) }
+-        static func serviceOfferExpiredOther(_ p1: String, _ p2: String, _ p3: String) -> String { Localization.translate(key: "Chat.Service.Offer.ExpiredOther", hash: 0x2c66ff127882b6a6, [p1, p2, p3]) }
+-        static func serviceOfferExpiredYou(_ p1: String, _ p2: String, _ p3: String) -> String { Localization.translate(key: "Chat.Service.Offer.ExpiredYou", hash: 0x2162f8228a5091e2, [p1, p2, p3]) }
+-        static func serviceOfferReceivedOffer(_ p1: String, _ p2: String, _ p3: String) -> String { Localization.translate(key: "Chat.Service.Offer.ReceivedOffer", hash: 0x16da61cfb2ae6d9f, [p1, p2, p3]) }
+         static var serviceOfferRejected: String { Localization.translate(key: "Chat.Service.Offer.Rejected", hash: 0x11ae05746bbeb64e) }
+-        static func serviceOfferRejectedOther(_ p1: String, _ p2: String, _ p3: String) -> String { Localization.translate(key: "Chat.Service.Offer.RejectedOther", hash: 0x4f34e24b90887cff, [p1, p2, p3]) }
+-        static func serviceOfferRejectedYou(_ p1: String, _ p2: String, _ p3: String) -> String { Localization.translate(key: "Chat.Service.Offer.RejectedYou", hash: 0x2bb71ab82e6ace8f, [p1, p2, p3]) }
+-        static func serviceOfferSentOffer(_ p1: String, _ p2: String, _ p3: String) -> String { Localization.translate(key: "Chat.Service.Offer.SentOffer", hash: 0x3e695cff5deba7e6, [p1, p2, p3]) }
+         static func servicePeerRequested(_ p1: String, _ p2: String) -> String { Localization.translate(key: "Chat.Service.PeerRequested", hash: 0x628476de2bfdbf94, [p1, p2]) }
+         static func servicePeerRequestedMultiple(_ p1: String, _ p2: String) -> String { Localization.translate(key: "Chat.Service.PeerRequested.Multiple", hash: 0x162bde17ed6ed61b, [p1, p2]) }
+         static var servicePinnedMessage: String { Localization.translate(key: "Chat.Service.PinnedMessage", hash: 0xfd2fd78bfe47abe0) }
+@@ -89,9 +83,6 @@ enum L {
+         static func serviceSecretChatSetTimer1(_ p1: String, _ p2: String) -> String { Localization.translate(key: "Chat.Service.SecretChat.SetTimer1", hash: 0xdd6bea236f77656d, [p1, p2]) }
+         static func serviceSecretChatSetTimerSelf1(_ p1: String) -> String { Localization.translate(key: "Chat.Service.SecretChat.SetTimer.Self1", hash: 0x7a071d8755f3898e, [p1]) }
+         static func serviceSecureIdAccessGranted(_ p1: String, _ p2: String) -> String { Localization.translate(key: "Chat.Service.SecureId.AccessGranted", hash: 0x4af1612bdb2f7cd7, [p1, p2]) }
+-        static func serviceStarGiftChannelSelt(_ p1: String, _ p2: String, _ p3: String) -> String { Localization.translate(key: "Chat.Service.StarGift.ChannelSelt", hash: 0xce98654d4aeaf182, [p1, p2, p3]) }
+-        static func serviceStarGiftSent(_ p1: String, _ p2: String) -> String { Localization.translate(key: "Chat.Service.StarGift.Sent", hash: 0x478ecd29b067893d, [p1, p2]) }
+-        static func serviceStarGiftSentYou(_ p1: String) -> String { Localization.translate(key: "Chat.Service.StarGift.SentYou", hash: 0xf105326a5519f0fa, [p1]) }
+         static var serviceStoryExpiredMentionTextIncoming: String { Localization.translate(key: "Chat.Service.StoryExpiredMentionTextIncoming", hash: 0xed3bdef5ada6026b) }
+         static func serviceStoryExpiredMentionTextOutgoing(_ p1: String) -> String { Localization.translate(key: "Chat.Service.StoryExpiredMentionTextOutgoing", hash: 0xe99918de78bc2faf, [p1]) }
+         static func serviceStoryMentioned(_ p1: String) -> String { Localization.translate(key: "Chat.Service.StoryMentioned", hash: 0x574e059af17808fd, [p1]) }
+@@ -117,11 +108,6 @@ enum L {
+         static func serviceWalletRequestFromDeclined(_ p1: String) -> String { Localization.translate(key: "Chat.Service.WalletRequestFromDeclined", hash: 0xaab1d5b08274172f, [p1]) }
+         static func serviceWebData(_ p1: String) -> String { Localization.translate(key: "Chat.Service.WebData", hash: 0x44fe25867b0790f8, [p1]) }
+         static var serviceYou: String { Localization.translate(key: "Chat.Service.You", hash: 0x0ddca19d7154a3e4) }
+-        static func starsGiftSentYou(_ p1: String) -> String { Localization.translate(key: "Chat.StarsGift.SentYou", hash: 0x59fc0ae1ffc66374, [p1]) }
+-        static func starsGiftUpgradeOther(_ p1: String, _ p2: String, _ p3: String) -> String { Localization.translate(key: "Chat.StarsGift.Upgrade.Other", hash: 0x60c45166d792cacc, [p1, p2, p3]) }
+-        static func starsGiftUpgradeSelf(_ p1: String, _ p2: String) -> String { Localization.translate(key: "Chat.StarsGift.Upgrade.Self", hash: 0x3754bcf2824278e8, [p1, p2]) }
+-        static func starsGiftUpgradeSent(_ p1: String) -> String { Localization.translate(key: "Chat.StarsGift.UpgradeSent", hash: 0x40e91055872ebc9f, [p1]) }
+-        static func starsGiftUpgradeSentBy(_ p1: String, _ p2: String) -> String { Localization.translate(key: "Chat.StarsGift.UpgradeSentBy", hash: 0xfe8bf7c4ab39b582, [p1, p2]) }
+     }
+ 
+     enum chatList {
+@@ -159,7 +145,6 @@ enum L {
+     }
+ 
+     enum chatService {
+-        static var craftedUniqueCollectible: String { Localization.translate(key: "ChatService.CraftedUniqueCollectible", hash: 0x29f52dc7aed4917f) }
+         static var phoneNumberRequest: String { Localization.translate(key: "ChatService.PhoneNumberRequest", hash: 0x7e0fc738e0ae7b58) }
+         static func starsPrize(_ p1: String, _ p2: String) -> String { Localization.translate(key: "ChatService.StarsPrize", hash: 0xc70748eb5df9f1a5, [p1, p2]) }
+     }
+@@ -208,18 +193,6 @@ enum L {
+         static func proximityReached1(_ p1: String, _ p2: String, _ p3: String) -> String { Localization.translate(key: "Notification.ProximityReached_1", hash: 0x1cc9ca24fd7784fd, [p1, p2, p3]) }
+         static func proximityReachedYou1(_ p1: String, _ p2: String) -> String { Localization.translate(key: "Notification.ProximityReachedYou_1", hash: 0xb1e3582f1528083a, [p1, p2]) }
+         static func proximityYouReached1(_ p1: String, _ p2: String) -> String { Localization.translate(key: "Notification.ProximityYouReached_1", hash: 0xc99d0d2620c4d1bc, [p1, p2]) }
+-        static func starsGiftSelfAuctionBought(_ p1: String) -> String { Localization.translate(key: "Notification.StarsGift.Self.AuctionBought", hash: 0x4cb9380843365fd3, [p1]) }
+-        static func starsGiftSelfBought(_ p1: String) -> String { Localization.translate(key: "Notification.StarsGift.Self.Bought", hash: 0x45be32a720dd25b9, [p1]) }
+-        static func starsGiftTransfer(_ p1: String) -> String { Localization.translate(key: "Notification.StarsGift.Transfer", hash: 0xd2a3a07ce61c1b8b, [p1]) }
+-        static var starsGiftTransferYou: String { Localization.translate(key: "Notification.StarsGift.TransferYou", hash: 0xe39af3c0eb50ef0f) }
+-        static func starsGiftUpgrade(_ p1: String) -> String { Localization.translate(key: "Notification.StarsGift.Upgrade", hash: 0xff7232f5e4719b4a, [p1]) }
+-        static func starsGiftUpgradeChannel(_ p1: String) -> String { Localization.translate(key: "Notification.StarsGift.Upgrade.Channel", hash: 0x516fc87db4bf97e2, [p1]) }
+-        static func starsGiftUpgradeFromOther(_ p1: String, _ p2: String, _ p3: String) -> String { Localization.translate(key: "Notification.StarsGift.UpgradeFromOther", hash: 0x1805dc003b3b672a, [p1, p2, p3]) }
+-        static func starsGiftUpgradeGeneric(_ p1: String, _ p2: String) -> String { Localization.translate(key: "Notification.StarsGift.UpgradeGeneric", hash: 0x0ee3f58dce2dd9ef, [p1, p2]) }
+-        static func starsGiftUpgradePrepaid(_ p1: String) -> String { Localization.translate(key: "Notification.StarsGift.UpgradePrepaid", hash: 0x5c94b44112c0c215, [p1]) }
+-        static func starsGiftUpgradePrepaidYou(_ p1: String) -> String { Localization.translate(key: "Notification.StarsGift.UpgradePrepaidYou", hash: 0x6f3180291560db39, [p1]) }
+-        static func starsGiftUpgradeToSelf(_ p1: String, _ p2: String) -> String { Localization.translate(key: "Notification.StarsGift.UpgradeToSelf", hash: 0x60b2dba0571a8a7a, [p1, p2]) }
+-        static func starsGiftUpgradeYou(_ p1: String) -> String { Localization.translate(key: "Notification.StarsGift.UpgradeYou", hash: 0xc06ec14a35515c1e, [p1]) }
+         static func storyReply(_ p1: String) -> String { Localization.translate(key: "Notification.StoryReply", hash: 0x28d01863eb00e563, [p1]) }
+     }
+ 
+diff --git a/packages/ChatModeTypes/Tests/ChatModeTypesTests/MessageTextUtils/ExactTextEditsTests.swift b/packages/ChatModeTypes/Tests/ChatModeTypesTests/MessageTextUtils/ExactTextEditsTests.swift
+index 46d3f726..7aa45fff 100644
+--- a/packages/ChatModeTypes/Tests/ChatModeTypesTests/MessageTextUtils/ExactTextEditsTests.swift
++++ b/packages/ChatModeTypes/Tests/ChatModeTypesTests/MessageTextUtils/ExactTextEditsTests.swift
+@@ -1,4 +1,5 @@
+ import Colors
++import LoomApp
+ import MessageTypes
+ import TelegramCore
+ import XCTest
+@@ -44,22 +45,10 @@ final class ExactTextEditsTests: XCTestCase {
+         XCTAssertEqual(emoji?.string, "\u{FFFD}🤡\u{FFFD}")
+     }
+ 
+-    func testABoldMarkerLeavesTheNameBesideIt() {
+-        let spans = ChatTextSpans(boldMarked: "To **\u{200D}Ann**!", color: color, font: .normal(.text), bold: .medium(.text))
+-        XCTAssertEqual(Array(spans.string.utf16), Array("To \u{200D}Ann!".utf16))
+-    }
+-
+-    func testBoldComposerKeepsLinkAndFontAcrossMarkerRemoval() {
+-        let text = "a **\u{200D}Ann** z **tail"
+-        let composer = ChatTextComposer(text, color: color, font: .normal(.text))
+-        composer.add(link: "target", for: (text as NSString).range(of: "Ann"), color: nil)
+-        composer.detectBoldColorInString(with: .medium(.text))
+-        XCTAssertEqual(Array(composer.string.utf16), Array("a \u{200D}Ann z tail".utf16))
+-        let spans = composer.spans(color: color)
+-        let name = (spans.string as NSString).range(of: "Ann"), tail = (spans.string as NSString).range(of: "tail")
+-        XCTAssertEqual(spans.links.map(\.range), [name])
+-        XCTAssertEqual(spans.links.first?.value as? String, "target")
+-        XCTAssertEqual(spans.face(at: name.location), .medium(.text))
+-        XCTAssertEqual(spans.face(at: tail.location), .normal(.text))
++    func testPartsOfADocumentKeepTheirLettersAndTheBoldOnes() {
++        let parts: Value = [["text": "To "], ["text": "\u{200D}**Ann**", "bold": true], ["text": "!"]]
++        let spans = ChatTextComposer(runs: parts, color: color, font: .normal(.text), bold: .medium(.text)).spans(color: color)
++        XCTAssertEqual(Array(spans.string.utf16), Array("To \u{200D}**Ann**!".utf16))
++        XCTAssertEqual([0, 3, 11].map(spans.face(at:)), [.normal(.text), .medium(.text), .normal(.text)])
+     }
+ }
+diff --git a/packages/ChatUI/Sources/ChatUI/Compact/ChatCompactActionCardItem.swift b/packages/ChatUI/Sources/ChatUI/Compact/ChatCompactActionCardItem.swift
+index 2e1c7b34..006352d0 100644
+--- a/packages/ChatUI/Sources/ChatUI/Compact/ChatCompactActionCardItem.swift
++++ b/packages/ChatUI/Sources/ChatUI/Compact/ChatCompactActionCardItem.swift
+@@ -24,7 +24,7 @@ final class ChatCompactActionCardItem: ChatCompactPillCardItem {
+         case community(ChatServicePayloads.CommunityChangedData, peer: EngineRawPeer)
+         case offer(StarGift.UniqueGift, facts: (Int32) -> [String: Value])
+         case sharing
+-        case suggestedPost(String)
++        case suggestedPost(Value)
+     }
+ 
+     private struct Details {
+@@ -140,7 +140,7 @@ final class ChatCompactActionCardItem: ChatCompactPillCardItem {
+             kind = .copyProtection
+         case let .suggestedPost(text):
+             kind = .suggestPost
+-            facts["text"] = .string(text)
++            facts["text"] = text
+         }
+         facts["kind"] = .string(kind.rawValue)
+         facts["blur"] = .bool(!context.isLite(.blur) && presentation.shouldBlurService)
+@@ -152,7 +152,7 @@ final class ChatCompactActionCardItem: ChatCompactPillCardItem {
+             return (region, label)
+         }
+         let color = presentation.chatServiceItemTextColor
+-        let text = plan["marked"]?.asString.map { ChatTextSpans(boldMarked: $0, color: color, font: .normal(.text), bold: .medium(.text)) } ?? ChatTextSpans(plan: plan["info"], color: color)
++        let text = plan["runs"].map { ChatTextComposer(runs: $0, font: .normal(.text), bold: .medium(.text)).spans(color: color) } ?? ChatTextSpans(plan: plan["info"], color: color)
+         return Details(kind: kind, plan: plan, text: text.flatMap { ChatHostSelectableText($0, width: plan.dimension("width"), alignment: .center, mode: .textView) }, buttons: buttons)
+     }
+ 
+@@ -241,8 +241,8 @@ final class ChatCompactActionCardItem: ChatCompactPillCardItem {
+         uploadProgress = progress
+         if let progress, let previous, Int(progress * 100) == Int(previous * 100) { return }
+         if let progress {
+-            let text = ChatTextSpans(boldMarked: L.chatService.uploadingWallpaper("\(Int(progress * 100))"), color: presentation.chatServiceItemTextColor,
+-                                     font: .normal(.short), bold: .medium(.short))
++            let text = ChatTextComposer(runs: Self.stackPresentation.value("uploading", [.int(Int(progress * 100))], slot: "layout"), font: .normal(.short), bold: .medium(.short))
++                .spans(color: presentation.chatServiceItemTextColor)
+             uploadText = ChatHostSelectableText(text, width: cardWidth - 40, alignment: .center, mode: .textView, mayItems: true)
+         } else {
+             uploadText = nil
+diff --git a/packages/ChatUI/Sources/ChatUI/Compact/ChatCompactGiftCodeCard.swift b/packages/ChatUI/Sources/ChatUI/Compact/ChatCompactGiftCodeCard.swift
+index 3d170177..ef619143 100644
+--- a/packages/ChatUI/Sources/ChatUI/Compact/ChatCompactGiftCodeCard.swift
++++ b/packages/ChatUI/Sources/ChatUI/Compact/ChatCompactGiftCodeCard.swift
+@@ -83,19 +83,19 @@ struct ChatCompactGiftCodeCard {
+             "giveaway": .bool(fromGiveaway), "unclaimed": .bool(unclaimed), "link": .bool(slug != nil), "incoming": .bool(isIncoming),
+             "blur": .bool(!context.isLite(.blur) && presentation.shouldBlurService)
+         ])], slot: "plan"),
+-              let headerText = plan["header"]?.asString, let infoText = plan["description"]?.asString,
++              let header = plan["header"], let info = plan["description"],
+               let sticker = plan["sticker"]?.asString.flatMap(LocalAnimatedSticker.init(rawValue:)),
+               let actionTitle = plan["action"]?.asString else { return nil }
+         let textColor = fromGiveaway ? presentation.chat.bubble(isIncoming, isBubbled).text : presentation.chatServiceItemTextColor
+-        func styled(_ text: String) -> ChatTextSpans {
+-            ChatTextSpans(boldMarked: text, color: textColor, font: .normal(.text), bold: .medium(.text))
++        func styled(_ runs: Value) -> ChatTextSpans {
++            ChatTextComposer(runs: runs, font: .normal(.text), bold: .medium(.text)).spans(color: textColor)
+         }
+         let blur = plan["blur"]?.isTruthy == true
+         let activity = presentation.chat.webPreviewActivity(context.peerNameColors, message: message._asMessage(), account: context.account, bubbled: isBubbled)
+         let actionColor = blur ? textColor : activity.main
+         guard let action = text(ChatTextSpans(actionTitle, color: actionColor, font: .medium(.text)), maxWidth: 10_000), action.host.lines.count == 1 else { return nil }
+         let background = presentation.colors.chatBackground == presentation.colors.background ? presentation.colors.listBackground : presentation.colors.background
+-        return Source(action: media, slug: slug, fromGiveaway: fromGiveaway, unclaimed: unclaimed, days: days, header: styled(headerText), info: styled(infoText), sticker: sticker,
++        return Source(action: media, slug: slug, fromGiveaway: fromGiveaway, unclaimed: unclaimed, days: days, header: styled(header), info: styled(info), sticker: sticker,
+                       blur: blur, background: background, blurColor: presentation.blurServiceColor, actionTitle: action, actionColor: actionColor)
+     }
+ 
+diff --git a/packages/ChatUI/Sources/ChatUI/Compact/ChatCompactGiveawayCard.swift b/packages/ChatUI/Sources/ChatUI/Compact/ChatCompactGiveawayCard.swift
+index c6800a4a..7d515136 100644
+--- a/packages/ChatUI/Sources/ChatUI/Compact/ChatCompactGiveawayCard.swift
++++ b/packages/ChatUI/Sources/ChatUI/Compact/ChatCompactGiveawayCard.swift
+@@ -109,6 +109,7 @@ struct ChatCompactGiveawayCard {
+             }
+             facts["newSubscribers"] = .bool(media.flags.contains(.onlyNewSubscribers))
+             facts["description"] = media.prizeDescription.map(Value.string) ?? .null
++            facts["until"] = .string(stringForFullDate(timestamp: media.untilDate))
+             facts["countries"] = .list(countryNames(media.countries))
+         case let media as TelegramMediaGiveawayResults:
+             kind = .results(media)
+@@ -127,11 +128,11 @@ struct ChatCompactGiveawayCard {
+         facts["quantity"] = .int(Int(quantity))
+         guard let plan = ChatCompactGiveawayPresentation.record("present", [.record(facts)], slot: "plan"),
+               let sticker = plan["sticker"]?.asString.flatMap(LocalAnimatedSticker.init(rawValue:)),
+-              let badgeText = plan["badge"]?.asString, let headerText = plan["header"]?.asString,
+-              let prizeRuns = plan["prize"]?.asList, let winnerText = plan["winner"]?.asString,
++              let badgeText = plan["badge"]?.asString, let headerRuns = plan["header"],
++              let prizeRuns = plan["prize"]?.asList, let winnerRuns = plan["winner"],
+               let withText = plan["with"]?.asString else { return nil }
+-        func styled(_ string: String, font: LoomFont = .normal(.text)) -> ChatTextSpans {
+-            ChatTextSpans(boldMarked: string, color: text, font: font, bold: .medium(.text))
++        func styled(_ runs: Value, font: LoomFont = .normal(.text)) -> ChatTextSpans {
++            ChatTextComposer(runs: runs, font: font, bold: .medium(.text)).spans(color: text)
+         }
+         let with = ChatTextSpans(withText, color: gray, font: .normal(.text))
+         let prizesInfo = ChatTextSpans(segments: prizeRuns.compactMap { run -> ChatTextSpans.Segment? in
+@@ -143,20 +144,17 @@ struct ChatCompactGiveawayCard {
+             }
+             return .init(part, color: link == nil ? nil : chat.bubble(isIncoming, isBubbled).link, font: run["bold"]?.isTruthy == true ? .medium(.text) : nil, link: link)
+         }, color: text, font: .normal(.text))
+-        let winner: ChatTextSpans
+         let activity: PlatformColor?
+         switch kind {
+         case let .giveaway(media):
+-            winner = styled("**" + winnerText + "**\n" + stringForFullDate(timestamp: media.untilDate))
+             activity = chat.bubble(isIncoming, isBubbled).activity
+         case .results:
+-            winner = styled(winnerText)
+             activity = nil
+         }
+         return Source(kind: kind, sticker: sticker, badge: badge(premium: plan["premium"]?.isTruthy == true, string: badgeText),
+-                      header: styled(headerText, font: .medium(.text)), prizeDescription: plan["description"]?.asString.map { styled($0) },
+-                      with: with, grayColor: gray, prizesInfo: prizesInfo, participants: plan["participants"]?.asString.map { styled($0) },
+-                      country: plan["country"]?.asString.map { ChatTextSpans($0, color: text, font: .normal(.text)) }, winner: winner,
++                      header: styled(headerRuns, font: .medium(.text)), prizeDescription: plan["description"]?.asList.map { styled(.list($0)) },
++                      with: with, grayColor: gray, prizesInfo: prizesInfo, participants: plan["participants"]?.asList.map { styled(.list($0)) },
++                      country: plan["country"]?.asString.map { ChatTextSpans($0, color: text, font: .normal(.text)) }, winner: styled(winnerRuns),
+                       channels: channels(peers), activity: activity, scale: presentation.scaleFactor)
+     }
+ 
+diff --git a/packages/ChatUI/Sources/ChatUI/Loom/chat.action.card.presentation.loom b/packages/ChatUI/Sources/ChatUI/Loom/chat.action.card.presentation.loom
+index 67c7154e..3905f7ee 100644
+--- a/packages/ChatUI/Sources/ChatUI/Loom/chat.action.card.presentation.loom
++++ b/packages/ChatUI/Sources/ChatUI/Loom/chat.action.card.presentation.loom
+@@ -4,6 +4,7 @@ meta acceptsFocus = false
+ import amounts from "telegram:amounts"
+ import timer from "telegram:timer"
+ import countdown from "telegram:countdown"
++import markdown from "telegram:markdown"
+ 
+ state layout = nil
+ 
+@@ -29,18 +30,20 @@ func price(f, value) = f.ton ? amounts.ton(value, 9) + " TON" : amounts.starsLab
+ func dollars(f, value) = (f.ton || f.onchain ? value / 1000000000.0 : value) * f.rate
+ 
+ func onchainText(f) = f.buyer
+-    ? l10n("Chat.ServiceItem.YourOffer", grams(f.value), giftName(f))
+-    : l10n("Chat.ServiceItem.Offered") + "**" + grams(f.value) + "**" + l10n("Chat.ServiceItem.OfferedAmount", f.rate > 0 ? " (~$" + amounts.decimal(dollars(f, f.value), 2) + ")" : "") + "**" + giftName(f) + "**."
++    ? l10n("Chat.ServiceItem.YourOffer", "{{0}}", "{{1}}")
++    : l10n("Chat.ServiceItem.Offered") + "**{{0}}**" + l10n("Chat.ServiceItem.OfferedAmount", f.rate > 0 ? " (~$" + amounts.decimal(dollars(f, f.value), 2) + ")" : "") + "**{{1}}**."
+ 
+ func offerText(f) = f.onchain ? onchainText(f)
+-    : f.incoming ? l10n("Chat.Service.Offer.ReceivedOffer", f.peer, price(f, f.value), giftName(f))
+-    : l10n("Chat.Service.Offer.SentOffer", price(f, f.value), f.peer, giftName(f))
++    : f.incoming ? l10n("Chat.Service.Offer.ReceivedOffer", "{{2}}", "{{0}}", "{{1}}")
++    : l10n("Chat.Service.Offer.SentOffer", "{{0}}", "{{2}}", "{{1}}")
++
++func said(text, values) = markdown.filled(text, values, ["bold": ["bold": true]])
+ 
+ func pending(f) = !f.accepted && !f.declined && f.expires > f.now
+ 
+ func offerWait(seconds) = seconds > 86400 && seconds % 86400 != 0 ? countdown.hms(seconds) : timer.timerText(seconds)
+ 
+-func offerStatus(f) = f.onchain ? f.status
++func offerStatus(f) = f.onchain ? "{{3}}"
+     : f.accepted ? l10n("Chat.Service.Offer.Accepted")
+     : f.declined ? l10n("Chat.Service.Offer.Rejected")
+     : pending(f) ? l10n("Chat.Service.Offer.ExpiresIn", offerWait(f.expires - f.now))
+@@ -58,7 +61,7 @@ func offerButtons(f) = f.onchain ? onchainButtons(f)
+ 
+ func offerLabels(f) {
+     let buttons = offerButtons(f)
+-    return ["cardWidth": 240, "marked": offerText(f) + "\n\n" + offerStatus(f), "width": 220, "buttons": buttons, "buttonWidth": count(buttons) > 1 ? 95 : 200,
++    return ["cardWidth": 240, "runs": said(offerText(f) + "\n\n" + offerStatus(f), [f.onchain ? grams(f.value) : price(f, f.value), giftName(f), f.peer, f.status]), "width": 220, "buttons": buttons, "buttonWidth": count(buttons) > 1 ? 95 : 200,
+             "ink": f.blur ? "white" : "underSelectedColor", "picture": 80, "height": 110 + (count(buttons) > 0 ? 40 : 0),
+             "ticks": f.onchain ? f.ticks : pending(f)]
+ }
+@@ -79,13 +82,15 @@ func sharingLabels(f) = [
+ ]
+ 
+ func postLabels(f) = [
+-    "cardWidth": 240, "marked": f.text, "width": 220, "buttons": [], "ink": f.blur ? "white" : "underSelectedColor", "picture": 0, "height": 20
++    "cardWidth": 240, "runs": f.text, "width": 220, "buttons": [], "ink": f.blur ? "white" : "underSelectedColor", "picture": 0, "height": 20
+ ]
+ 
+ on labels(f) {
+     layout = f.kind == "suggestPost" ? postLabels(f) : f.kind == "offer" ? offerLabels(f) : f.kind == "copyProtection" ? sharingLabels(f) : cardLabels(f)
+ }
+ 
++on uploading(percent) { layout = said(l10n("ChatService.UploadingWallpaper", "{{0}}"), [percent]) }
++
+ on answered(disabled, requested) {
+     layout = requested
+         ? disabled ? l10n("ChatService.CopyProtection.SharingWillBeDisabled") : l10n("ChatService.CopyProtection.SharingWillBeEnabled")
+diff --git a/packages/ChatUI/Sources/ChatUI/Loom/chat.action.card.presentation.test.loom b/packages/ChatUI/Sources/ChatUI/Loom/chat.action.card.presentation.test.loom
+index 570b7c51..5231829e 100644
+--- a/packages/ChatUI/Sources/ChatUI/Loom/chat.action.card.presentation.test.loom
++++ b/packages/ChatUI/Sources/ChatUI/Loom/chat.action.card.presentation.test.loom
+@@ -51,37 +51,36 @@ test "Action card captions have a measured width and leave space for the correct
+ test "An open offer in Stars asks its receiver to reject or accept, and nobody else" {
+     handle("labels", args: [["kind": "offer", "title": "Plush Pepe", "number": 7, "peer": "Alice", "value": 1500, "incoming": true, "now": 1000,
+                             "expires": 4600, "rate": 0.013, "commission": 800]])
+-    expect(contains(layout.marked, "Alice offered you **1,500 Stars** for your gift **Plush Pepe #7**."))
+-    expect(contains(layout.marked, "This offer expires in 1:00:00."))
++    expect(layout.runs == [["text": "Alice offered you "], ["text": "1,500 Stars", "bold": true], ["text": " for your gift "], ["text": "Plush Pepe #7", "bold": true], ["text": ".\n\nThis offer expires in 1:00:00."]])
+     expect(count(layout.buttons) == 2 && layout.buttons[0].region == "reject" && layout.buttons[1].region == "accept" && layout.ticks && layout.height == 150)
+     handle("labels", args: [["kind": "offer", "title": "Plush Pepe", "number": 7, "peer": "Alice", "value": 1500, "incoming": false, "now": 1000,
+                             "expires": 4600, "rate": 0.013, "commission": 800]])
+-    expect(contains(layout.marked, "You offered **1,500 Stars** for **Alice's** gift **Plush Pepe #7**."))
++    expect(layout.runs == [["text": "You offered "], ["text": "1,500 Stars", "bold": true], ["text": " for "], ["text": "Alice's", "bold": true], ["text": " gift "], ["text": "Plush Pepe #7", "bold": true], ["text": ".\n\nThis offer expires in 1:00:00."]])
+     expect(count(layout.buttons) == 0 && layout.ticks && layout.height == 110)
+ }
+ 
+ test "An answered or expired offer keeps its text and has no buttons" {
+     handle("labels", args: [["kind": "offer", "title": "Plush Pepe", "number": 7, "peer": "Alice", "value": 1500, "incoming": true, "now": 1000,
+                             "expires": 4600, "rate": 0.013, "commission": 800, "accepted": true]])
+-    expect(count(layout.buttons) == 0 && !layout.ticks && contains(layout.marked, "This offer was accepted."))
++    expect(count(layout.buttons) == 0 && !layout.ticks && layout.runs == [["text": "Alice offered you "], ["text": "1,500 Stars", "bold": true], ["text": " for your gift "], ["text": "Plush Pepe #7", "bold": true], ["text": ".\n\nThis offer was accepted."]])
+     handle("labels", args: [["kind": "offer", "title": "Plush Pepe", "number": 7, "peer": "Alice", "value": 1500, "incoming": true, "now": 1000,
+                             "expires": 4600, "rate": 0.013, "commission": 800, "declined": true]])
+-    expect(count(layout.buttons) == 0 && !layout.ticks && contains(layout.marked, "This offer was rejected."))
++    expect(count(layout.buttons) == 0 && !layout.ticks && layout.runs == [["text": "Alice offered you "], ["text": "1,500 Stars", "bold": true], ["text": " for your gift "], ["text": "Plush Pepe #7", "bold": true], ["text": ".\n\nThis offer was rejected."]])
+     handle("labels", args: [["kind": "offer", "title": "Plush Pepe", "number": 7, "peer": "Alice", "value": 1500, "incoming": true, "now": 4600,
+                             "expires": 4600, "rate": 0.013, "commission": 800]])
+-    expect(count(layout.buttons) == 0 && !layout.ticks && contains(layout.marked, "This offer has expired."))
++    expect(count(layout.buttons) == 0 && !layout.ticks && layout.runs == [["text": "Alice offered you "], ["text": "1,500 Stars", "bold": true], ["text": " for your gift "], ["text": "Plush Pepe #7", "bold": true], ["text": ".\n\nThis offer has expired."]])
+ }
+ 
+ test "An offer retains the extra half day" {
+     handle("labels", args: [["kind": "offer", "title": "Cap", "number": 7, "peer": "Alice", "value": 1500, "incoming": true, "now": 1000,
+         "expires": 130600, "rate": 0.013, "commission": 800]])
+-    expect(contains(layout.marked, "This offer expires in 36:00:00."))
++    expect(contains(last(layout.runs).text, "This offer expires in 36:00:00."))
+ }
+ 
+ test "A build that sells gifts only for Stars can still refuse a TON offer" {
+     handle("labels", args: [["kind": "offer", "title": "Plush Pepe", "number": 7, "peer": "Alice", "value": 2500000000, "incoming": true, "now": 1000, "expires": 4600,
+                             "rate": 0.013, "commission": 800, "ton": true, "starsOnly": true]])
+-    expect(count(layout.buttons) == 1 && layout.buttons[0].region == "reject" && contains(layout.marked, "**2.5 TON**"))
++    expect(count(layout.buttons) == 1 && layout.buttons[0].region == "reject" && layout.runs[1] == ["text": "2.5 TON", "bold": true])
+     handle("labels", args: [["kind": "offer", "title": "Plush Pepe", "number": 7, "peer": "Alice", "value": 1500, "incoming": true, "now": 1000,
+                             "expires": 4600, "rate": 0.013, "commission": 800, "starsOnly": true]])
+     expect(count(layout.buttons) == 2 && layout.buttons[0].region == "reject" && layout.buttons[1].region == "accept")
+@@ -93,13 +92,13 @@ test "A build that sells gifts only for Stars can still refuse a TON offer" {
+ test "An on-chain offer is reviewed by the seller and withdrawn by the buyer" {
+     handle("labels", args: [["kind": "offer", "onchain": true, "title": "Plush Pepe", "number": 7, "value": 2500000000, "rate": 0,
+                             "status": "Soon", "answers": true, "ticks": true]])
+-    expect(count(layout.buttons) == 2 && layout.buttons[0].region == "decline" && layout.buttons[1].region == "review" && layout.marked == "You were offered\n**" + formatUnits(25, 1) + " Grams** for\n**Plush Pepe #7**.\n\nSoon")
++    expect(count(layout.buttons) == 2 && layout.buttons[0].region == "decline" && layout.buttons[1].region == "review" && layout.runs == [["text": "You were offered\n"], ["text": formatUnits(25, 1) + " Grams", "bold": true], ["text": " for\n"], ["text": "Plush Pepe #7", "bold": true], ["text": ".\n\nSoon"]])
+     handle("labels", args: [["kind": "offer", "onchain": true, "title": "Plush Pepe", "number": 7, "value": 2500000000, "rate": 3,
+                             "status": "Soon", "answers": true, "ticks": true]])
+-    expect(contains(layout.marked, "**" + formatUnits(25, 1) + " Grams** (~$" + formatUnits(750, 2, 2, 2) + ") for"))
++    expect(layout.runs[1] == ["text": formatUnits(25, 1) + " Grams", "bold": true] && layout.runs[2] == ["text": " (~$" + formatUnits(750, 2, 2, 2) + ") for\n"])
+     handle("labels", args: [["kind": "offer", "onchain": true, "title": "Plush Pepe", "number": 7, "value": 2500000000, "rate": 0, "status": "Soon",
+                             "answers": false, "ticks": true, "buyer": true, "withdraws": true]])
+-    expect(count(layout.buttons) == 1 && layout.buttons[0].region == "withdraw" && contains(layout.marked, "You offered **" + formatUnits(25, 1) + " Grams** for **Plush Pepe #7**."))
++    expect(count(layout.buttons) == 1 && layout.buttons[0].region == "withdraw" && layout.runs == [["text": "You offered "], ["text": formatUnits(25, 1) + " Grams", "bold": true], ["text": " for "], ["text": "Plush Pepe #7", "bold": true], ["text": ".\n\nSoon"]])
+     handle("labels", args: [["kind": "offer", "onchain": true, "title": "Plush Pepe", "number": 7, "value": 2500000000, "rate": 0,
+                             "status": "Soon", "answers": false, "ticks": false]])
+     expect(count(layout.buttons) == 0 && !layout.ticks)
+@@ -139,7 +138,7 @@ test "Two offer buttons share the width of the card and one keeps its own" {
+ test "The dollars of an on-chain offer have the decimal mark of the region" {
+     handle("labels", args: [["kind": "offer", "onchain": true, "title": "Plush Pepe", "number": 7, "value": 2500000000, "rate": 3,
+                             "status": "Soon", "answers": true, "ticks": true]])
+-    expect(contains(layout.marked, " (~$" + formatUnits(750, 2, 2, 2) + ") for"))
++    expect(contains(layout.runs[2].text, " (~$" + formatUnits(750, 2, 2, 2) + ") for"))
+ }
+ 
+ test "A sharing request offers Reject and Accept side by side under its message" {
+@@ -166,8 +165,8 @@ test "An answered sharing request says what changed or that the other side has t
+ }
+ 
+ test "An answered post suggestion is a text card without a picture or buttons" {
+-    handle("labels", args: [["kind": "suggestPost", "text": "**Title**\n\nText", "blur": true]])
+-    expect(layout.marked == "**Title**\n\nText" && layout.buttons == [] && layout.ink == "white")
++    handle("labels", args: [["kind": "suggestPost", "text": [["text": "Title", "bold": true], ["text": "\n\n**Text**"]], "blur": true]])
++    expect(layout.runs == [["text": "Title", "bold": true], ["text": "\n\n**Text**"]] && layout.buttons == [] && layout.ink == "white")
+     expect(layout.cardWidth == 240 && layout.width == 220 && layout.height == 20 && layout.picture == 0 && !layout.standalone && !layout.ticks)
+     handle("place", args: [["kind": "suggestPost", "width": 240, "side": 0, "info": ["w": 201, "h": 90], "buttons": [], "buttonHeight": 30]])
+     expect(layout.text == ["x": 19, "y": 10, "w": 201, "h": 90] && layout.buttons == [] && layout.picture.w == 0)
+@@ -192,3 +191,10 @@ test "A gift worth $4.68 against an offer of $2.60 is 80% higher, not 79%" {
+                             "expires": 4600, "rate": 0.013, "commission": 800, "worth": 2340], true])
+     expect(!contains(layout.text, "higher than the offer"))
+ }
++
++test "An offer keeps marks and places in names, and an upload names its percent" {
++    handle("labels", args: [["kind": "offer", "title": "**Cap**", "number": 7, "peer": "**[a](b)**", "value": 1500, "incoming": true, "now": 4600, "expires": 4600, "rate": 0.013, "commission": 800]])
++    expect(layout.runs == [["text": "**[a](b)** offered you "], ["text": "1,500 Stars", "bold": true], ["text": " for your gift "], ["text": "**Cap** #7", "bold": true], ["text": ".\n\nThis offer has expired."]])
++    handle("uploading", args: [42])
++    expect(layout == [["text": "Setting new wallpaper...\n"], ["text": "42%", "bold": true]])
++}
+diff --git a/packages/ChatUI/Sources/ChatUI/Loom/chat.actions.texts.loom b/packages/ChatUI/Sources/ChatUI/Loom/chat.actions.texts.loom
+index 65b6c603..b8757ea6 100644
+--- a/packages/ChatUI/Sources/ChatUI/Loom/chat.actions.texts.loom
++++ b/packages/ChatUI/Sources/ChatUI/Loom/chat.actions.texts.loom
+@@ -1,5 +1,6 @@
+ import amounts from "telegram:amounts"
+ import dates from "telegram:dates"
++import markdown from "telegram:markdown"
+ meta background = "clear"
+ meta acceptsFocus = false
+ 
+@@ -48,7 +49,7 @@ func suggestedTexts(f) = suggestPublish(f.currency == nil ? f : mergeRecord(f, [
+ ]))
+ 
+ func suggestedHeader(sender, value, timestamp, currency) = [
+-    "title": sender == nil ? l10n("Chat.Service.SuggestPost.Header.Title.You") : l10n("Chat.Service.SuggestPost.Header.Title", sender),
++    "title": join(map(markdown.filled(sender == nil ? l10n("Chat.Service.SuggestPost.Header.Title.You") : l10n("Chat.Service.SuggestPost.Header.Title", "{{0}}"), [sender], [:]), run => run.text), ""),
+     "price": l10n("Chat.Service.SuggestPost.Header.Label.Price"),
+     "priceValue": value > 0 ? (currency == "TON" ? formatUnits(value, 9) + " TON" : l10nPlural("Star.List.Item.Count", value)) : l10n("Chat.Service.SuggestPost.Header.Price.Free"),
+     "time": l10n("Chat.Service.SuggestPost.Header.Label.Time"),
+diff --git a/packages/ChatUI/Sources/ChatUI/Loom/chat.giveaway.bubble.loom b/packages/ChatUI/Sources/ChatUI/Loom/chat.giveaway.bubble.loom
+index 0c730a28..ac013933 100644
+--- a/packages/ChatUI/Sources/ChatUI/Loom/chat.giveaway.bubble.loom
++++ b/packages/ChatUI/Sources/ChatUI/Loom/chat.giveaway.bubble.loom
+@@ -25,7 +25,7 @@ func countryText(names) {
+     return result == "" ? nil : result
+ }
+ 
+-func prizeRuns(text) = markdown.spans(text, ["bold": ["bold": true]])
++func said(text, values) = markdown.filled(text, values, ["bold": ["bold": true]])
+ 
+ func livePrize(a) = a.stars == nil
+     ? groupedPlural("Chat.Giveaway.Message.Subscriptions", a.quantity) + "\n" + l10nPlural("Chat.Giveaway.Message.Months", a.months)
+@@ -33,33 +33,33 @@ func livePrize(a) = a.stars == nil
+ 
+ func results(a) = [
+     "sticker": sticker(a.months, a.stars), "badge": badgeText(a.stars, a.quantity), "premium": a.stars == nil,
+-    "header": l10nPlural("Chat.Giveaway.Message.WinnersSelectedTitle", a.quantity),
+-    "prize": prizeRuns(groupedPlural("Chat.Giveaway.Message.WinnersSelectedText", a.quantity)),
+-    "winner": a.stars == nil ? l10nPlural("Chat.Giveaway.Message.WinnersInfo", a.quantity)
+-        : l10nPlural("Chat.Giveaway.Message.WinnersInfo.Star", a.quantity, starText(a.stars)),
++    "header": said(l10nPlural("Chat.Giveaway.Message.WinnersSelectedTitle", a.quantity), []),
++    "prize": said(groupedPlural("Chat.Giveaway.Message.WinnersSelectedText", a.quantity), []),
++    "winner": said(a.stars == nil ? l10nPlural("Chat.Giveaway.Message.WinnersInfo", a.quantity)
++        : l10nPlural("Chat.Giveaway.Message.WinnersInfo.Star", a.quantity, starText(a.stars)), []),
+     "with": l10n("Giveaway.with")
+ ]
+ 
+ func active(a) = [
+     "sticker": sticker(a.months, a.stars), "badge": badgeText(a.stars, a.quantity), "premium": a.stars == nil,
+-    "header": l10n("Chat.Giveaway.Message.PrizeTitle"),
+-    "prize": prizeRuns(livePrize(a)),
+-    "description": a.description == nil ? nil : "**" + formatNumber(a.quantity) + "** " + a.description,
+-    "participants": a.newSubscribers ? l10n("Chat.Giveaway.Message.ParticipantsNew") : l10n("Chat.Giveaway.Message.Participants"),
++    "header": said(l10n("Chat.Giveaway.Message.PrizeTitle"), []),
++    "prize": said(livePrize(a), []),
++    "description": a.description == nil ? nil : said("**" + formatNumber(a.quantity) + "** {{0}}", [a.description]),
++    "participants": said(a.newSubscribers ? l10n("Chat.Giveaway.Message.ParticipantsNew") : l10n("Chat.Giveaway.Message.Participants"), []),
+     "country": countryText(a.countries), "with": l10n("Giveaway.with"),
+-    "winner": l10n("Chat.Giveaway.Message.DateTitle")
++    "winner": markdown.filled(l10n("Chat.Giveaway.Message.DateTitle"), [], ["base": ["bold": true]]) + [["text": "\n" + a.until]]
+ ]
+ 
+ func giftDescription(a, months) = a.stars != nil
+-    ? l10nPlural("ChatGift.Info.GiveawayStars", a.stars, a.channel, a.formattedStars)
+-    : a.giveaway ? a.unclaimed ? l10n("ChatGift.Info.Unclaimed", a.channel, months) : l10n("ChatGift.Info.FromGiveAway", a.channel, months)
++    ? l10nPlural("ChatGift.Info.GiveawayStars", a.stars, "{{0}}", a.formattedStars)
++    : a.giveaway ? a.unclaimed ? l10n("ChatGift.Info.Unclaimed", "{{0}}", months) : l10n("ChatGift.Info.FromGiveAway", "{{0}}", months)
+     : a.incoming ? l10n("ChatGift.Info.Unclaimed.Gift.You", months) : l10n("ChatGift.Info.Unclaimed.Gift", months)
+ 
+ func gift(a) {
+     let months = max(3, round(a.days / 30))
+     return [
+-        "header": a.giveaway ? (a.unclaimed ? l10n("ChatGift.Title.Unclaimed") : l10n("ChatGift.Title.Claimed")) : l10n("ChatGift.Title.Gift"),
+-        "description": giftDescription(a, str(months)),
++        "header": said(a.giveaway ? (a.unclaimed ? l10n("ChatGift.Title.Unclaimed") : l10n("ChatGift.Title.Claimed")) : l10n("ChatGift.Title.Gift"), []),
++        "description": said(giftDescription(a, str(months)), [a.channel]),
+         "action": a.giveaway ? (a.link ? l10n("Chat.Message.OpenGiftLink") : l10n("Chat.Message.OpenGiftStars")) : l10n("Chat.Message.ViewGiftLink"),
+         "sticker": sticker(months, nil), "blur": !a.giveaway && a.blur
+     ]
+diff --git a/packages/ChatUI/Sources/ChatUI/Loom/chat.giveaway.bubble.test.loom b/packages/ChatUI/Sources/ChatUI/Loom/chat.giveaway.bubble.test.loom
+index e10f9bde..be67aa64 100644
+--- a/packages/ChatUI/Sources/ChatUI/Loom/chat.giveaway.bubble.test.loom
++++ b/packages/ChatUI/Sources/ChatUI/Loom/chat.giveaway.bubble.test.loom
+@@ -1,15 +1,15 @@
+ test "active Premium prizes include a second line, sponsor country join, and selection title" {
+-    handle("present", args: [["months": 6, "quantity": 3, "newSubscribers": true, "description": "Plus a prize",
++    handle("present", args: [["months": 6, "quantity": 3, "newSubscribers": true, "description": "Plus a prize", "until": "2 May",
+         "countries": ["🇨🇦Canada", "🇩🇪Germany", "🇧🇷Brazil"]]])
+-    expect(state("plan").header == "Giveaway Prizes")
++    expect(state("plan").header == [["text": "Giveaway Prizes"]])
+     expect(state("plan").sticker == "premium_gift_6")
+     expect(state("plan").badge == "X3")
+     expect(state("plan").premium)
+     expect(state("plan").prize == [["text": "3", "bold": true], ["text": " Telegram Premium Subscriptions\n"], ["text": "6", "bold": true], ["text": " months"]])
+-    expect(state("plan").description == "**3** Plus a prize")
+-    expect(state("plan").participants == "All users who join this channel after this announcement:")
++    expect(state("plan").description == [["text": "3", "bold": true], ["text": " Plus a prize"]])
++    expect(state("plan").participants == [["text": "All users who join this channel after this announcement:"]])
+     expect(state("plan").country == "from 🇨🇦Canada, 🇩🇪Germany and 🇧🇷Brazil")
+-    expect(state("plan").winner == "Winners Selection Date")
++    expect(state("plan").winner == [["text": "Winners Selection Date", "bold": true], ["text": "\n2 May"]])
+ }
+ 
+ test "active Stars prize chooses the sticker threshold and one country has no delimiter" {
+@@ -19,7 +19,7 @@ test "active Stars prize chooses the sticker threshold and one country has no de
+     expect(!state("plan").premium)
+     expect(state("plan").prize == [["text": formatNumber(1000), "bold": true], ["text": " Stars will be distributed\namong "], ["text": "2", "bold": true], ["text": " winners."]])
+     expect(state("plan").country == "from Canada")
+-    expect(state("plan").participants == "All subscribers of this channel:")
++    expect(state("plan").participants == [["text": "All subscribers of this channel:"]])
+     handle("present", args: [["quantity": 2, "stars": 1001, "countries": ["Canada", "Brazil"]]])
+     expect(state("plan").sticker == "premium_gift_6")
+     expect(state("plan").country == "from Canada and Brazil")
+@@ -31,30 +31,31 @@ test "active Stars prize chooses the sticker threshold and one country has no de
+ test "results preserve the Giveaway link and distinguish Premium and Stars winner summaries" {
+     handle("present", args: [["results": true, "quantity": 2, "months": 12]])
+     expect(state("plan").badge == "X2")
+-    expect(state("plan").header == "Winners Selected!")
++    expect(state("plan").header == [["text": "Winners Selected!"]])
+     expect(state("plan").prize == [["text": "2", "bold": true], ["text": " winners of the "], ["text": "Giveaway", "color": "link", "link": ""], ["text": " were randomly selected by Telegram."]])
+-    expect(state("plan").winner == "All winners received gift links in private messages.")
++    expect(state("plan").winner == [["text": "All winners received gift links in private messages."]])
+     expect(state("plan").participants == nil)
+     handle("present", args: [["results": true, "quantity": 2, "stars": 2300]])
+     expect(state("plan").badge == formatNumber(2300))
+-    expect(state("plan").winner == "All winners received a total of **" + formatNumber(2300) + "** Stars.")
++    expect(state("plan").winner == [["text": "All winners received a total of "], ["text": formatNumber(2300), "bold": true], ["text": " Stars."]])
+ }
+ 
+ test "gift code, unclaimed giveaway, and Stars prize retain their distinct actions" {
+     handle("presentGift", args: [["days": 1, "incoming": true, "blur": true]])
+-    expect(state("plan").header == "**Gift**")
+-    expect(state("plan").description == "You received **Telegram Premium** subscription for **3** months.")
++    expect(state("plan").header == [["text": "Gift", "bold": true]])
++    expect(state("plan").description == [["text": "You received "], ["text": "Telegram Premium", "bold": true], ["text": " subscription for "], ["text": "3", "bold": true], ["text": " months."]])
+     expect(state("plan").action == "View")
+     expect(state("plan").blur)
+     handle("presentGift", args: [["days": 165, "giveaway": true, "unclaimed": true, "link": true, "channel": "Example", "blur": true]])
+-    expect(state("plan").header == "**Unclaimed Prize**")
+-    expect(state("plan").description == "You have an unclaimed prize from a giveaway by **Example**.\n\nThis prize is a **Telegram Premium** subscription for **6** months.")
++    expect(state("plan").header == [["text": "Unclaimed Prize", "bold": true]])
++    expect(state("plan").description == [["text": "You have an unclaimed prize from a giveaway by "], ["text": "Example", "bold": true], ["text": ".\n\nThis prize is a "], ["text": "Telegram Premium", "bold": true], ["text": " subscription for "], ["text": "6", "bold": true], ["text": " months."]])
+     expect(state("plan").action == "Open Gift Link")
+     expect(state("plan").sticker == "premium_gift_6")
+     expect(!state("plan").blur)
+-    handle("presentGift", args: [["days": 0, "giveaway": true, "stars": 2500, "formattedStars": "2 500", "channel": "Example"]])
+-    expect(state("plan").header == "**Congratulations!**")
+-    expect(contains(state("plan").description, "You won a prize in a giveaway organized by"))
++    handle("presentGift", args: [["days": 0, "giveaway": true, "stars": 2500, "formattedStars": "2.5K", "channel": "**[a](b)**"]])
++    expect(state("plan").header == [["text": "Congratulations!", "bold": true]])
++    expect(state("plan").description[0] == ["text": "You won a prize in a giveaway organized by "])
++    expect(count(where(state("plan").description, "bold", true)) == 2)
+     expect(state("plan").action == "Open")
+     expect(state("plan").sticker == "premium_gift_3")
+ }
+@@ -97,7 +98,7 @@ test "the Stars and winners of a giveaway have a separator from a thousand on" {
+     handle("present", args: [["quantity": 1500, "stars": 25000, "description": "Mugs", "countries": []]])
+     expect(state("plan").badge == formatNumber(25000) && count(state("plan").badge) > 5)
+     expect(state("plan").prize[0].text == formatNumber(25000) && state("plan").prize[2].text == formatNumber(1500))
+-    expect(state("plan").description == "**" + formatNumber(1500) + "** Mugs")
++    expect(state("plan").description == [["text": formatNumber(1500), "bold": true], ["text": " Mugs"]])
+     handle("present", args: [["results": true, "quantity": 1500, "months": 12]])
+     expect(state("plan").badge == "X" + formatNumber(1500) && state("plan").prize[0].text == formatNumber(1500))
+ }
+diff --git a/packages/ChatUI/Sources/ChatUI/Strings+ChatUI.swift b/packages/ChatUI/Sources/ChatUI/Strings+ChatUI.swift
+index cda7f830..232189b7 100644
+--- a/packages/ChatUI/Sources/ChatUI/Strings+ChatUI.swift
++++ b/packages/ChatUI/Sources/ChatUI/Strings+ChatUI.swift
+@@ -154,7 +154,6 @@ enum L {
+ 
+     enum chatService {
+         static var giftUsedForCrafting: String { Localization.translate(key: "ChatService.GiftUsedForCrafting", hash: 0x6ba4c91ca25ba72b) }
+-        static func uploadingWallpaper(_ p1: String) -> String { Localization.translate(key: "ChatService.UploadingWallpaper", hash: 0x1ed2572b34f05eb2, [p1]) }
+     }
+ 
+     enum checkout {
+diff --git a/packages/LoomTelegram/Sources/LoomTelegram/Resources/modules/markdown.loom b/packages/LoomTelegram/Sources/LoomTelegram/Resources/modules/markdown.loom
+index 2c48411f..9a2d34c0 100644
+--- a/packages/LoomTelegram/Sources/LoomTelegram/Resources/modules/markdown.loom
++++ b/packages/LoomTelegram/Sources/LoomTelegram/Resources/modules/markdown.loom
+@@ -76,7 +76,13 @@ func spans(text, style) = bold(links(text ?? ""), style)
+ func filledText(text, values, i) =
+     i >= count(values) ? text : join(map(split(text, "{{\(i)}}"), part => filledText(part, values, i + 1)), str(values[i]))
+ 
+-func filled(template, values, style) = map(spans(template, style), run => run.link == nil
++func paired(text) {
++    let parts = split(text, "**")
++    let last = count(parts) - 1
++    return last % 2 == 0 ? text : join(slice(parts, 0, last), "**") + parts[last]
++}
++
++func filled(template, values, style) = map(spans(paired(template), style), run => run.link == nil
+     ? [...run, "text": filledText(run.text, values, 0)]
+     : [...run, "text": filledText(run.text, values, 0), "link": filledText(run.link, values, 0)])
+ 
+diff --git a/packages/LoomTelegram/Sources/LoomTelegram/Resources/modules/markdown.test.loom b/packages/LoomTelegram/Sources/LoomTelegram/Resources/modules/markdown.test.loom
+index 2be28491..ddb1f577 100644
+--- a/packages/LoomTelegram/Sources/LoomTelegram/Resources/modules/markdown.test.loom
++++ b/packages/LoomTelegram/Sources/LoomTelegram/Resources/modules/markdown.test.loom
+@@ -49,3 +49,8 @@ test "Values are filled in after the marks are read and never become marks" {
+     expect(filled("[Terms]({{0}})", ["https://t.me/a_(b)"], [:]) == [["color": "link", "link": "https://t.me/a_(b)", "text": "Terms"]])
+     expect(filled("{{0}}, {{0}}", ["A"], [:]) == [["text": "A, A"]])
+ }
++
++test "A mark without a partner in a translation goes, the ones in a value stay" {
++    expect(filled("*{{0}}** buys", ["A"], [:]) == [["text": "*A buys"]])
++    expect(filled("**{{0}}** buys **{{1}}", ["A", "**B"], [:]) == [["weight": "semibold", "text": "A"], ["text": " buys **B"]])
++}
+diff --git a/packages/TelegramRust/Sources/CTelegramRust/telegram_rust.h b/packages/TelegramRust/Sources/CTelegramRust/telegram_rust.h
+index 29f2688d..b7b717c9 100644
+--- a/packages/TelegramRust/Sources/CTelegramRust/telegram_rust.h
++++ b/packages/TelegramRust/Sources/CTelegramRust/telegram_rust.h
+@@ -376,7 +376,6 @@ uint32_t telegram_message_entity_order(uint64_t id, const void *_Nonnull input,
+ uint32_t telegram_quote_paragraphs(uint64_t id, const void *_Nonnull input, size_t count, void *_Nonnull output, size_t length);
+ uint32_t telegram_link_overlay(uint64_t id, const void *_Nonnull input, size_t count, void *_Nonnull output, size_t length);
+ uint32_t telegram_separate_block_entities(uint64_t id, const void *_Nonnull input, size_t count, void *_Nonnull output, size_t length);
+-uint32_t telegram_bold_mark_plan(uint64_t id, const void *_Nonnull input, size_t count, void *_Nonnull output, size_t length);
+ uint32_t telegram_caption_bold_plan(uint64_t id, const void *_Nonnull input, size_t count, void *_Nonnull output, size_t length);
+ uint32_t telegram_caption_segments(uint64_t id, const void *_Nonnull input, size_t count, void *_Nonnull output, size_t length);
+ TELEGRAM_RUST_ANSWER(telegram_emoji_glyphs_sequences);
+diff --git a/rust/Cargo.lock b/rust/Cargo.lock
+index 22332c8c..11d44302 100644
+--- a/rust/Cargo.lock
++++ b/rust/Cargo.lock
+@@ -1341,7 +1341,6 @@ version = "0.1.0"
+ name = "telegram-text-runs"
+ version = "0.1.0"
+ dependencies = [
+- "telegram-characters",
+  "telegram-shared-links",
+ ]
+ 
+diff --git a/rust/app/src/bold_mark_plan.rs b/rust/app/src/bold_mark_plan.rs
+deleted file mode 100644
+index 011be989..00000000
+--- a/rust/app/src/bold_mark_plan.rs
++++ /dev/null
+@@ -1,49 +0,0 @@
+-use telegram_text_runs::bold::bold;
+-
+-pub fn map(range_count: u64, input: &[u8], output: &mut [u8]) -> bool {
+-    let Some(prefix) = usize::try_from(range_count).ok().and_then(|n| n.checked_mul(16)) else { return false; };
+-    let Some((ranges, text)) = input.split_at_checked(prefix) else { return false; };
+-    let Ok(text) = std::str::from_utf8(text) else { return false; };
+-    let length = text.encode_utf16().count();
+-    let Some(ranges) = ranges.chunks_exact(16).map(|record| {
+-        let lo = i64::from_le_bytes(record[..8].try_into().ok()?);
+-        let hi = i64::from_le_bytes(record[8..].try_into().ok()?);
+-        if lo < 0 || hi < lo || usize::try_from(hi).ok()? > length { return None; }
+-        Some(lo..hi)
+-    }).collect::<Option<Vec<_>>>() else { return false; };
+-    let Some(plan) = bold(text, &[length], &ranges) else { return false; };
+-    let Some(needed) = plan.pieces.len().checked_mul(4).and_then(|n| n.checked_add(2))
+-        .and_then(|n| n.checked_add(plan.ranges.len().checked_mul(3)?))
+-        .and_then(|n| n.checked_mul(8)) else { return false; };
+-    if output.len() < needed { return false; }
+-    let mut words = output[..needed].chunks_exact_mut(8);
+-    let mut write = |v: i64| words.next().unwrap().copy_from_slice(&v.to_ne_bytes());
+-    write(plan.pieces.len() as i64); write(plan.ranges.len() as i64);
+-    for piece in plan.pieces {
+-        write(piece.source as i64); write(piece.lower as i64); write(piece.upper as i64); write(i64::from(piece.bold));
+-    }
+-    for mark in plan.ranges {
+-        write(mark.source as i64); write(mark.range.start); write(mark.range.end);
+-    }
+-    true
+-}
+-
+-#[cfg(test)]
+-mod tests {
+-    use super::map;
+-    #[test]
+-    fn wire_plans_bold_and_links() {
+-        let text = "**a**b**c";
+-        let mut input = [0i64, 5, 5, 6, 6, 9].into_iter().flat_map(i64::to_le_bytes).collect::<Vec<_>>();
+-        input.extend(text.as_bytes());
+-        let mut output = [0u8; 184];
+-        assert!(map(3, &input, &mut output));
+-        let words = output.chunks_exact(8).map(|w| i64::from_ne_bytes(w.try_into().unwrap())).collect::<Vec<_>>();
+-        assert_eq!(&words[..2], &[3, 3]);
+-        assert_eq!(&words[2..14], &[2,0,1,1, 5,1,2,0, 8,2,3,0]);
+-        assert_eq!(&words[14..23], &[0,0,1, 1,1,2, 2,2,3]);
+-        assert!(!map(3, &input, &mut output[..183]));
+-        assert!(!map(4, &input, &mut output));
+-        assert!(!map(0, &[255], &mut output));
+-    }
+-}
+diff --git a/rust/app/src/lib.rs b/rust/app/src/lib.rs
+index 1f709a30..49c5cfa5 100644
+--- a/rust/app/src/lib.rs
++++ b/rust/app/src/lib.rs
+@@ -82,7 +82,6 @@ mod text_runs;
+ mod quote_paragraphs;
+ mod link_overlay;
+ mod block_split;
+-mod bold_mark_plan;
+ mod caption_bold;
+ mod caption_segments;
+ mod profile_segments;
+@@ -323,7 +322,6 @@ loom_bridge::border! {
+     fill telegram_text_runs = text_runs::runs;
+     fill telegram_message_entity_order = telegram_text_runs::entity_order::order;
+     fill telegram_quote_paragraphs = quote_paragraphs::map;
+-    fill telegram_bold_mark_plan = bold_mark_plan::map;
+     fill telegram_caption_bold_plan = caption_bold::map;
+     fill telegram_caption_segments = caption_segments::map;
+     fill telegram_profile_text_pieces = profile_segments::profile_pieces;
+diff --git a/rust/text-runs/Cargo.toml b/rust/text-runs/Cargo.toml
+index 657c0f1f..4f2e5df3 100644
+--- a/rust/text-runs/Cargo.toml
++++ b/rust/text-runs/Cargo.toml
+@@ -6,5 +6,4 @@ rust-version = "1.88"
+ publish = false
+ 
+ [dependencies]
+-telegram-characters = { path = "../characters" }
+ telegram-shared-links = { path = "../shared-links" }
+diff --git a/rust/text-runs/README.md b/rust/text-runs/README.md
+index f281a4b6..51d4f079 100644
+--- a/rust/text-runs/README.md
++++ b/rust/text-runs/README.md
+@@ -12,14 +12,6 @@ Joins the formatting marks of one chat message before layout.
+ 
+ Each output run identifies the input run to copy, or `None` for the default style. Set the detected link color when `recolor` is true. Each output link indexes the original links followed by the detected links, including skipped entries in the numbering.
+ 
+-## Bold marks
+-
+-`bold::bold` takes a text with `**` around its bold parts, the UTF-16 lengths of its spans and any ranges in it, such as links or formats. It returns the text without the marks and the pieces between them, cut where a span ends. A piece names its span, its place before (`source`) and after (`lower`, `upper`) and whether it is bold. The ranges that aren't empty come back moved, with their index. A last mark without a partner goes and makes nothing bold.
+-
+-Two stars before a letter that extends them, such as U+0301 or U+200D, stay in the text, as in Foundation's search on the Mac. A text without marks is borrowed and keeps its spans, empty ones too. The answer is `None` if the lengths don't add up to the text.
+-
+-`tests/bold.txt` holds answers of Swift. Set `BOLD_CASES` to a longer recording for more.
+-
+ ## Tests
+ 
+ `cargo test --release` compares the count and hash of the runs with the answers of Swift in `tests/swift.txt`. Each line gives the kind of message, its size or seed, the count and the hash. For code, the size counts the colours, with one more mark for the whole block.
+diff --git a/rust/text-runs/src/bold.rs b/rust/text-runs/src/bold.rs
+index 1d028420..cb83512b 100644
+--- a/rust/text-runs/src/bold.rs
++++ b/rust/text-runs/src/bold.rs
+@@ -1,102 +1,5 @@
+-use crate::replacements::{Mark, utf16_len};
+-use std::borrow::Cow;
++use crate::replacements::Mark;
+ use std::ops::Range;
+-use telegram_characters::extends_the_last;
+-
+-const MARKER: usize = "**".len();
+-
+-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+-pub struct Piece {
+-    pub span: usize,
+-    pub source: usize,
+-    pub lower: usize,
+-    pub upper: usize,
+-    pub bold: bool,
+-}
+-
+-#[derive(Debug, PartialEq)]
+-pub struct Bold<'a> {
+-    pub text: Cow<'a, str>,
+-    pub pieces: Vec<Piece>,
+-    pub ranges: Vec<Mark>,
+-}
+-
+-struct Gap {
+-    bytes: Range<usize>,
+-    source: usize,
+-    length: usize,
+-}
+-
+-pub fn bold<'a>(text: &'a str, spans: &[usize], ranges: &[Range<i64>]) -> Option<Bold<'a>> {
+-    let gaps = gaps(text);
+-    let last = gaps.last()?;
+-    let length = last.source + last.length;
+-    if spans.iter().try_fold(0usize, |n, &s| n.checked_add(s))? != length {
+-        return None;
+-    }
+-    let ranges = ranges
+-        .iter()
+-        .enumerate()
+-        .map(|(source, r)| Mark { source, range: moved(r.start, &gaps)..moved(r.end, &gaps) })
+-        .filter(|mark| mark.range.start < mark.range.end)
+-        .collect();
+-    if gaps.len() == 1 {
+-        let mut end = 0;
+-        let whole = |(span, &length): (usize, &usize)| {
+-            let lower = end;
+-            end += length;
+-            Piece { span, source: lower, lower, upper: end, bold: false }
+-        };
+-        return Some(Bold { text: text.into(), pieces: spans.iter().enumerate().map(whole).collect(), ranges });
+-    }
+-    let mut plain = String::with_capacity(text.len() - MARKER * (gaps.len() - 1));
+-    let mut pieces = Vec::with_capacity(gaps.len() + spans.len());
+-    let mut spans = spans.iter().copied().enumerate();
+-    let (mut span, mut span_end) = spans.next()?;
+-    for (i, gap) in gaps.iter().enumerate() {
+-        plain.push_str(&text[gap.bytes.clone()]);
+-        let removed = MARKER * i;
+-        let (mut at, end) = (gap.source, gap.source + gap.length);
+-        while at < end {
+-            while span_end <= at {
+-                let (next, length) = spans.next()?;
+-                span = next;
+-                span_end += length;
+-            }
+-            let upper = end.min(span_end);
+-            let bold = i % 2 == 1 && i + 1 < gaps.len();
+-            pieces.push(Piece { span, source: at, lower: at - removed, upper: upper - removed, bold });
+-            at = upper;
+-        }
+-    }
+-    Some(Bold { text: plain.into(), pieces, ranges })
+-}
+-
+-fn gaps(text: &str) -> Vec<Gap> {
+-    let mut gaps = Vec::new();
+-    let (mut start, mut source, mut at) = (0, 0, 0);
+-    while let Some(star) = text[at..].find('*') {
+-        let star = at + star;
+-        at = star + 1;
+-        if text[at..].strip_prefix('*').is_some_and(|rest| !rest.starts_with(extends_the_last)) {
+-            let length = utf16_len(&text[start..star]) as usize;
+-            gaps.push(Gap { bytes: start..star, source, length });
+-            start = star + MARKER;
+-            source += length + MARKER;
+-            at = start;
+-        }
+-    }
+-    let length = utf16_len(&text[start..]) as usize;
+-    gaps.push(Gap { bytes: start..text.len(), source, length });
+-    gaps
+-}
+-
+-fn moved(position: i64, gaps: &[Gap]) -> i64 {
+-    let before = gaps[1..].partition_point(|gap| (gap.source as i64) <= position);
+-    let end = gaps[before].source + gaps[before].length;
+-    let inside = if before + 1 < gaps.len() { (position - end as i64).max(0) } else { 0 };
+-    position - (MARKER * before) as i64 - inside
+-}
+ 
+ pub fn marked_pieces(
+     spans: &[usize],
+diff --git a/rust/text-runs/tests/bold.rs b/rust/text-runs/tests/bold.rs
+deleted file mode 100644
+index b617233f..00000000
+--- a/rust/text-runs/tests/bold.rs
++++ /dev/null
+@@ -1,78 +0,0 @@
+-#![forbid(unsafe_code)]
+-
+-use std::ops::Range;
+-use telegram_text_runs::bold::{Piece, bold};
+-use telegram_text_runs::replacements::Mark;
+-
+-fn string(field: &str) -> String {
+-    let letter = |code: &str| char::from_u32(u32::from_str_radix(code, 16).unwrap()).unwrap();
+-    field.split(',').filter(|code| !code.is_empty()).map(letter).collect()
+-}
+-
+-fn numbers(field: &str) -> Vec<i64> {
+-    field.split_whitespace().map(|n| n.parse().unwrap()).collect()
+-}
+-
+-fn letters(text: &str, range: Range<usize>) -> String {
+-    String::from_utf16(&text.encode_utf16().collect::<Vec<_>>()[range]).unwrap()
+-}
+-
+-fn marks(field: &str) -> Vec<Mark> {
+-    numbers(field).chunks(3).map(|n| Mark { source: n[0] as usize, range: n[1]..n[2] }).collect()
+-}
+-
+-fn check(line: &str) {
+-    let f: Vec<_> = line.split('|').collect();
+-    let spans: Vec<_> = f[0].split(';').map(string).collect();
+-    let ranges: Vec<_> = numbers(f[1]).chunks(2).map(|n| n[0]..n[1]).collect();
+-    let text = spans.concat();
+-    let lengths: Vec<_> = spans.iter().map(|s| s.encode_utf16().count()).collect();
+-
+-    let result = bold(&text, &lengths, &ranges).unwrap();
+-    assert_eq!(result.text, string(f[2]), "{line}");
+-    assert_eq!(result.ranges, marks(f[3]), "{line}");
+-    let expected: Vec<_> = f[4].split(';').filter(|piece| !piece.is_empty()).collect();
+-    assert_eq!(result.pieces.len(), expected.len(), "{line}");
+-    let mut end = 0;
+-    for (piece, expected) in result.pieces.iter().zip(expected) {
+-        let (head, piece_text) = expected.split_once(':').unwrap();
+-        assert_eq!(numbers(head), [piece.span as i64, piece.bold.into()], "{line}");
+-        assert_eq!(letters(&result.text, piece.lower..piece.upper), string(piece_text), "{line}");
+-        let source = piece.source..piece.source + piece.upper - piece.lower;
+-        assert_eq!(letters(&text, source), string(piece_text), "{line}");
+-        assert_eq!(piece.lower, end, "{line}");
+-        end = piece.upper;
+-    }
+-
+-    let whole = bold(&text, &[lengths.iter().sum()], &[]).unwrap();
+-    let pieces = whole.pieces.iter().filter(|p| p.lower < p.upper);
+-    let styled = pieces.clone().filter(|p| p.bold).flat_map(|p| [p.lower as i64, p.upper as i64]);
+-    assert_eq!(styled.collect::<Vec<_>>(), numbers(f[5]), "{line}");
+-    let cells = pieces.flat_map(|p| [p.source as i64, (p.upper - p.lower) as i64, p.bold.into()]);
+-    assert_eq!(cells.collect::<Vec<_>>(), numbers(f[6]), "{line}");
+-}
+-
+-#[test]
+-fn same_bold_text_as_swift() {
+-    match std::env::var("BOLD_CASES") {
+-        Ok(path) => std::fs::read_to_string(path).unwrap().lines().for_each(check),
+-        Err(_) => include_str!("bold.txt").lines().for_each(check),
+-    }
+-}
+-
+-#[test]
+-fn a_text_without_markers_is_not_copied() {
+-    let result = bold("a * b*", &[1, 0, 5], &[0..2, 2..2, Range { start: 3, end: 1 }]).unwrap();
+-    assert!(matches!(result.text, std::borrow::Cow::Borrowed(_)));
+-    assert_eq!(result.ranges, [Mark { source: 0, range: 0..2 }]);
+-    let piece = |span, lower, upper| Piece { span, source: lower, lower, upper, bold: false };
+-    assert_eq!(result.pieces, [piece(0, 0, 1), piece(1, 1, 1), piece(2, 1, 6)]);
+-}
+-
+-#[test]
+-fn spans_have_to_add_up_to_the_text() {
+-    for spans in [&[][..], &[6], &[8], &[usize::MAX, 8]] {
+-        assert_eq!(bold("**a** b", spans, &[]), None);
+-    }
+-    assert_eq!(bold("", &[], &[]).unwrap().pieces, []);
+-}
+diff --git a/rust/text-runs/tests/bold.txt b/rust/text-runs/tests/bold.txt
+deleted file mode 100644
+index 69d6d2a4..00000000
+--- a/rust/text-runs/tests/bold.txt
++++ /dev/null
+@@ -1,67 +0,0 @@
+-2a,2a,4a,61,6e,65,20,41,70,70,6c,65,73,65,65,64,2a,2a,20,70,69,6e,6e,65,64,20,ab,2a,2a,53,65,65,20,79,6f,75,2a,2a,bb|2 16 0 18 26 27|4a,61,6e,65,20,41,70,70,6c,65,73,65,65,64,20,70,69,6e,6e,65,64,20,ab,53,65,65,20,79,6f,75,bb|0 0 14 1 0 14 2 22 23|0 1:4a,61,6e,65,20,41,70,70,6c,65,73,65,65,64;0 0:20,70,69,6e,6e,65,64,20,ab;0 1:53,65,65,20,79,6f,75;0 0:bb|0 14 23 30|2 14 1 18 9 0 29 7 1 38 1 0
+-2a,2a,41c,430,440,438,44f,2a,2a,20,43f,43e,434,430,440,438,43b,430,20;2a,2a,31,30,30,20,437,432,451,437,434,2a,2a;20,1f381|0 9 1 8 10 40|41c,430,440,438,44f,20,43f,43e,434,430,440,438,43b,430,20,31,30,30,20,437,432,451,437,434,20,1f381|0 0 5 1 0 5 2 6 32|0 1:41c,430,440,438,44f;0 0:20,43f,43e,434,430,440,438,43b,430,20;1 1:31,30,30,20,437,432,451,437,434;2 0:20,1f381|0 5 15 24|2 5 1 9 10 0 21 9 1 32 3 0
+-61,2a;2a,62,2a;;2a,63,2a,2a|0 1 1 3 -3 2 4 900|61,62,63|0 0 1 2 -3 1 3 2 894|0 0:61;1 1:62;3 0:63|1 2|0 1 0 3 1 1 6 1 0
+-2a,2a,2a,2a;78,2a,2a,2a,2a|0 4 3 6|78|1 0 1|1 0:78||4 1 0
+-|0 0 0 1 -1000000000000 1000000000000||1 0 1 2 -1000000000000 1000000000000|0 0:||
+-;6e,6f,20,6d,61,72,6b,73;|0 3 3 3 5 2|6e,6f,20,6d,61,72,6b,73|0 0 3|0 0:;1 0:6e,6f,20,6d,61,72,6b,73;2 0:||0 8 0
+-2a,2a,2a,61,2a,2a,2a,62,2a,2a,301,63,2a,2a,20,2a,2a,200d,64,2a,2a,2a,2a,1f3fd|0 5 5 30|2a,61,2a,62,2a,2a,301,63,20,200d,64,2a,2a,1f3fd|0 0 2 1 2 20|0 1:2a,61;0 0:2a,62,2a,2a,301,63;0 1:20;0 0:200d,64;0 0:2a,2a,1f3fd|0 2 8 9|2 2 1 6 6 0 14 1 1 17 2 0 21 4 0
+-5b,4f60,e33,10d69,64b,fffd,200d,11a8,11a8,2a,2a|4 6 -1 12|5b,4f60,e33,10d69,64b,fffd,200d,11a8,11a8|0 4 6 1 -1 10|0 0:5b,4f60,e33,10d69,64b,fffd,200d,11a8,11a8||0 10 0
+-1f44d,1f3fd,2a,e0061,61,a,2a,2a,2a|-1 6 -3 -4 5 18|1f44d,1f3fd,2a,e0061,61,a,2a|0 -1 6 2 5 16|0 0:1f44d,1f3fd,2a,e0061,61,a;0 0:2a||0 9 0 11 1 0
+-a,1f44d,1f3fd,1100,e9,200d,1f642,d,a,fffd;600;2a,2a;0,fffd,2a,2a,903,2a,1f1fa,1f1e6,2a,2a,2a,2a,d8a46,2a,2a,2a|33 10|a,1f44d,1f3fd,1100,e9,200d,1f642,d,a,fffd,600,0,fffd,903,2a,1f1fa,1f1e6,d8a46,2a||0 0:a,1f44d,1f3fd,1100,e9,200d,1f642,d,a,fffd;1 0:600;3 1:0,fffd;3 0:903,2a,1f1fa,1f1e6;3 0:d8a46;3 0:2a|14 16|0 14 0 16 2 1 20 6 0 30 2 0 34 1 0
+-1f469,200d,1f469,200d,1f467,42f,20,ac01,2a,2a,2a,1f642,634,651,1100,e9;903,600,2a,2a,2a,2a,2a,2a,2a,1f1fa,1f1e6,2a,2a,2a,5b;fe0f,200c,10d69,4f60,903,65,301,2a,2a,e9,2a,2a,f5928,42f;965b0,d,a,7a23d,4f60,200c,600,2a,2a,2a,2a,2a,1f3fd;1f3fd,42f,634,651,903,2a,2a,2a,1f642,2a,2a,2a,11a5e,65,301|12 25 -2 41 71 59 40 89 13 75|1f469,200d,1f469,200d,1f467,42f,20,ac01,2a,1f642,634,651,1100,e9,903,600,2a,1f1fa,1f1e6,2a,5b,fe0f,200c,10d69,4f60,903,65,301,e9,f5928,42f,965b0,d,a,7a23d,4f60,200c,600,2a,1f3fd,1f3fd,42f,634,651,903,2a,1f642,2a,11a5e,65,301|0 11 20 1 -2 31 3 30 67 4 11 57|0 0:1f469,200d,1f469,200d,1f467,42f,20,ac01;0 1:2a,1f642,634,651,1100,e9;1 1:903,600;1 0:2a,1f1fa,1f1e6;1 1:2a,5b;2 1:fe0f,200c,10d69,4f60,903,65,301;2 0:e9;2 1:f5928,42f;3 1:965b0,d,a,7a23d,4f60,200c,600;3 1:2a,1f3fd;4 1:1f3fd,42f,634,651,903;4 0:2a,1f642;4 0:2a,11a5e,65,301|11 20 25 35 36 48 48 57|0 11 0 13 9 1 28 5 0 35 10 1 47 1 0 50 12 1 66 9 1 77 3 0 82 5 0
+-64b,ff0a,2a,1f469,200d,1f469,200d,1f467;2a,2a,2217,2a,2a,2a,61,1f1fa,1f1e6,2a,2a,1f44d,1f3fd,d,a;2a,2a,2a,65,301,2a,61,200d,2a,2a|3 40 27 -4|64b,ff0a,2a,1f469,200d,1f469,200d,1f467,2217,2a,61,1f1fa,1f1e6,1f44d,1f3fd,d,a,2a,65,301,2a,61,200d|0 3 30|0 0:64b,ff0a,2a,1f469,200d,1f469,200d,1f467;1 1:2217;1 0:2a,61,1f1fa,1f1e6;1 1:1f44d,1f3fd,d,a;2 0:2a,65,301,2a,61,200d|11 12 18 24|0 11 0 13 1 1 16 6 0 24 6 1 32 6 0
+-1f469,200d,1f469,200d,1f467,61;0,4f60,634,651,2217,2217,2a,2a,2a,2a,2a|-4 26|1f469,200d,1f469,200d,1f467,61,0,4f60,634,651,2217,2217,2a|0 -4 22|0 0:1f469,200d,1f469,200d,1f467,61;1 0:0,4f60,634,651,2217,2217;1 0:2a||0 15 0 19 1 0
+-5b,20,5b,61,d,a,20,d,a,5b;20,d,a,5a,61,20,5b,2a|2 5 21 4 7 8|5b,20,5b,61,d,a,20,d,a,5b,20,d,a,5a,61,20,5b,2a|0 2 5 2 7 8|0 0:5b,20,5b,61,d,a,20,d,a,5b;1 0:20,d,a,5a,61,20,5b,2a||0 18 0
+-1f469,200d,1f469,200d,1f467,2a,2a,2a|6 5 -2 13|1f469,200d,1f469,200d,1f467,2a|1 -2 11|0 0:1f469,200d,1f469,200d,1f467;0 0:2a||0 8 0 10 1 0
+-fffd,448|-1 6|fffd,448|0 -1 6|0 0:fffd,448||0 2 0
+-;e0061,2a,ff0a,2a,2a,2a,600,2a,2a,1f1fa,1f1e6,2a,2a,2a;|22 0|e0061,2a,ff0a,2a,600,1f1fa,1f1e6,2a||1 0:e0061,2a,ff0a;1 1:2a,600;1 0:1f1fa,1f1e6;1 0:2a|4 6|0 4 0 6 2 1 10 4 0 16 1 0
+-61,20,2a,2a,2a,2a;5a,2a,2a,2a,2a,2a,2a,2a,2a,2a|17 12 14 20 -4 2 -5 21|61,20,5a,2a|1 3 8 2 -4 2 3 -5 9|0 0:61,20;1 0:5a;1 0:2a||0 2 0 6 1 0 15 1 0
+-2a,2a,1100,2a,2a,2217,2a,2a,a,2a,2a,fe0f,2a,1e94a;11a8,633,644,627,645,61,600,42f,2a,2a,2a,2a,2a,2a,2a,2a,ff0a;42f,301,200c,1f1fa,1f1e6,2a,2a,2a,2a,903,2a,1100,2a,2a;1100,65,301|18 -1 28 10 48 33 54 23|1100,2217,a,2a,2a,fe0f,2a,1e94a,11a8,633,644,627,645,61,600,42f,ff0a,42f,301,200c,1f1fa,1f1e6,903,2a,1100,1100,65,301||0 1:1100;0 0:2217;0 1:a,2a,2a,fe0f,2a,1e94a;1 1:11a8,633,644,627,645,61,600,42f;1 1:ff0a;2 1:42f,301,200c,1f1fa,1f1e6;2 1:903,2a,1100;3 0:1100,65,301|0 1 2 17 17 25 25 28|2 1 1 5 1 0 8 15 1 31 8 1 43 3 1 48 3 0
+-4f60,301,1f1fa,1f1e6,ff0a,2a,633,644,627,645,2a,20e3,a,2a,2a,11a8;65,301,e0061,1f3fd,fe0f,64207,fe0f,1f642,301,20,20,ff0a;8e997,2a,2a,2a,65,301,2a,2a,200d,65,301,2a,2a,2a;2a,2a,2a,fffd,1f642;11a8,64b,600,5b,2a,2a,903,10d69,2a,e33,64b|67 72 4 65|4f60,301,1f1fa,1f1e6,ff0a,2a,633,644,627,645,2a,20e3,a,11a8,65,301,e0061,1f3fd,fe0f,64207,fe0f,1f642,301,20,20,ff0a,8e997,2a,65,301,200d,65,301,fffd,1f642,11a8,64b,600,5b,903,10d69,2a,e33,64b|0 53 58 1 4 51|0 0:4f60,301,1f1fa,1f1e6,ff0a,2a,633,644,627,645,2a,20e3,a;0 1:11a8;1 1:65,301,e0061,1f3fd,fe0f,64207,fe0f,1f642,301,20,20,ff0a;2 1:8e997;2 0:2a,65,301;2 1:200d,65,301;3 0:fffd,1f642;4 0:11a8,64b,600,5b;4 0:903,10d69,2a,e33,64b|15 34 37 40|0 15 0 17 19 1 38 3 0 43 3 1 52 7 0 61 6 0
+-2a,2a,2a,2a,2a,2a,2a,2a,2a;2a,2a,2a,2a,2a,2a,2a,2a,2a;2a,2a|7 15|||||
+-11a8,4f60,448,1f3fd,2a,2a,2a,20;597a0|12 -3 -2 12 3 10 6 0 1 1|11a8,4f60,448,1f3fd,2a,20,597a0|1 -2 10 2 3 8|0 0:11a8,4f60,448,1f3fd;0 0:2a,20;1 0:597a0||0 5 0 7 4 0
+-2217,1100,64b,e0061,2a,2a,2a,4f60,903,0,20,64b,e9;|18 6 8 14 0 2 -4 2 0 20|2217,1100,64b,e0061,2a,4f60,903,0,20,64b,e9|1 6 12 2 0 2 3 -4 2 4 0 18|0 0:2217,1100,64b,e0061;0 0:2a,4f60,903,0,20,64b,e9||0 5 0 7 7 0
+-65,301,1e94a,d,a,11a8,2a,2a;20,1e94a,20e3,2a,2a,61,903;fffd,64b,11a8,634,651,1f642,fffd,200c,2a,2a,2a,600,4f60;2a,2a,10d69,d,a,61|19 41 17 -5|65,301,1e94a,d,a,11a8,20,1e94a,20e3,61,903,fffd,64b,11a8,634,651,1f642,fffd,200c,2a,600,4f60,2a,2a,10d69,d,a,61|0 15 35|0 0:65,301,1e94a,d,a,11a8;1 1:20,1e94a,20e3;1 0:61,903;2 0:fffd,64b,11a8,634,651,1f642,fffd,200c;2 0:2a,600,4f60;3 0:2a,2a,10d69,d,a,61|7 11|0 7 0 9 4 1 15 11 0 28 10 0
+-20,2a,2a,2a,301,2a,2a,200d;2a;65,301,903,2a;2a,2a,2a,2a,2a,2a,2a,61,d,a,2a,1f44d,1f3fd,2a,2a,2a,ff0a||20,2a,301,200d,2a,65,301,903,61,d,a,2a,1f44d,1f3fd,2a,ff0a||0 0:20;0 1:2a,301;0 0:200d;1 0:2a;2 0:65,301,903;3 0:61,d,a,2a,1f44d,1f3fd;3 0:2a,ff0a|1 3|0 1 0 3 2 1 7 5 0 20 8 0 30 2 0
+-2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a;2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a;2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a|50 23 -5 12 1 20||1 -5 0|||
+-1f469,200d,1f469,200d,1f467,a,2a,2a,1f1fa,1f1e6;d,a,fffd,2a,2a,2a,e33||1f469,200d,1f469,200d,1f467,a,1f1fa,1f1e6,d,a,fffd,2a,e33||0 0:1f469,200d,1f469,200d,1f467,a;0 1:1f1fa,1f1e6;1 1:d,a,fffd;1 0:2a,e33|9 16|0 9 0 11 7 1 20 2 0
+-2a,2a,903,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a;2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,65,301,2a,2a,2a,2217;2a,2a,2a,2a,903,ac01,2a,2a|26 46 9 25 19 -2 -5 36 1 44|903,2a,65,301,2a,2217,903,ac01|0 1 10 3 -5 6 4 0 8|0 1:903;1 0:2a,65,301;1 1:2a,2217;2 1:903,ac01|0 1 4 6 6 8|2 1 1 29 3 0 34 2 1 40 2 1
+-5a|-5 3 -1 0 -3 -4 -3 7|5a|0 -5 3 1 -1 0 3 -3 7|0 0:5a||0 1 0
+-d,a,61,20;5a,d,a,2a|2 3 -5 7 8 10|d,a,61,20,5a,d,a,2a|0 2 3 1 -5 7 2 8 10|0 0:d,a,61,20;1 0:5a,d,a,2a||0 8 0
+-65,301,d,a,2a,2a,2a,1e94a,448,a,42f,1f3fd,1f469,200d,1f469,200d,1f467,200d;fffd,2a,2a,2a,4f60,e9,1f44d,1f3fd,2a,2a,e9,4f60|36 -2|65,301,d,a,2a,1e94a,448,a,42f,1f3fd,1f469,200d,1f469,200d,1f467,200d,fffd,2a,4f60,e9,1f44d,1f3fd,e9,4f60||0 0:65,301,d,a;0 1:2a,1e94a,448,a,42f,1f3fd,1f469,200d,1f469,200d,1f467,200d;1 1:fffd;1 0:2a,4f60,e9,1f44d,1f3fd;1 0:e9,4f60|4 22|0 4 0 6 18 1 26 7 0 35 2 0
+-2a,2a,2a|7 -5 -4 -5|2a||0 0:2a||2 1 0
+-2a,2a,2a,2a,1100,ac01,2a,2a,2a,2a,2a,2a,2a,2a,2a,200d|0 -1 17 -2 5 11 4 18|1100,ac01,2a,200d|2 1 2 3 0 6|0 0:1100,ac01;0 0:2a,200d||4 2 0 14 2 0
+-2a,2a,2a,2a,2a,2a,e9,1f3fd,2a,200d;e33,a;2a,2a,a|19 0|e9,1f3fd,2a,200d,e33,a,a||0 1:e9,1f3fd,2a,200d;1 1:e33,a;2 0:a|0 7|6 7 1 15 1 0
+-2a,2a,600,61,1e94a,e33,1f1fa,1f1e6,42f,ff0a,61,d,a;|3 16 6 4 4 -5 1 19|600,61,1e94a,e33,1f1fa,1f1e6,42f,ff0a,61,d,a|0 1 14 3 0 17|0 0:600,61,1e94a,e33,1f1fa,1f1e6,42f,ff0a,61,d,a||2 14 0
+-2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a|9 0 11 3 3 11 10 5 7 5|2a||0 0:2a||12 1 0
+-2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a|4 18||0 0 6|||
+-1f469,200d,1f469,200d,1f467,2a,2a,2a,20e3,e33,11a8,61,903;1f3fd,61,633,644,627,645,1100;fe0f,1f3fd,61;1f642,2a,2a,903,20,1e94a,11a8,ac01,2a,4f60;1100,20e3,2a,2a,5b,fe0f,fffd,d,a||1f469,200d,1f469,200d,1f467,2a,20e3,e33,11a8,61,903,1f3fd,61,633,644,627,645,1100,fe0f,1f3fd,61,1f642,903,20,1e94a,11a8,ac01,2a,4f60,1100,20e3,5b,fe0f,fffd,d,a||0 0:1f469,200d,1f469,200d,1f467;0 1:2a,20e3,e33,11a8,61,903;1 1:1f3fd,61,633,644,627,645,1100;2 1:fe0f,1f3fd,61;3 1:1f642;3 0:903,20,1e94a,11a8,ac01,2a,4f60;4 0:1100,20e3;4 0:5b,fe0f,fffd,d,a|8 28|0 8 0 10 20 1 32 10 0 44 5 0
+-2a,634,651,2a,2a,11a8,65,301,0,2a,2a,d,a,0,2a,2a,2a,1f3fd|4 11 8 -1|2a,634,651,11a8,65,301,0,d,a,0,2a,1f3fd|0 3 7|0 0:2a,634,651;0 1:11a8,65,301,0;0 0:d,a,0;0 0:2a,1f3fd|3 7|0 3 0 5 4 1 11 3 0 16 3 0
+-2a,2a;5b,5a,5b,20,2a,2a;20,2a,61,2a,2a;|18 17 14 15 11 19 -3 1 -3 12|5b,5a,5b,20,20,2a,61|1 8 9 2 7 13 3 -3 0 4 -3 7|1 1:5b,5a,5b,20;2 0:20,2a,61|0 4|2 4 1 8 3 0
+-4f60,36916,2a,2a;4f60,2a,2a,2217,634,651;e33,20e3,1f1fa,1f1e6,200d,11a8,2a,2a;2217,4f60,1f44d,1f3fd,1f44d,1f3fd,2a,2a,2a,20,1f3fd,42f,e9,e33,e0061||4f60,36916,4f60,2217,634,651,e33,20e3,1f1fa,1f1e6,200d,11a8,2217,4f60,1f44d,1f3fd,1f44d,1f3fd,2a,20,1f3fd,42f,e9,e33,e0061||0 0:4f60,36916;1 1:4f60;1 0:2217,634,651;2 0:e33,20e3,1f1fa,1f1e6,200d,11a8;3 1:2217,4f60,1f44d,1f3fd,1f44d,1f3fd;3 0:2a,20,1f3fd,42f,e9,e33,e0061|3 4 15 25|0 3 0 5 1 1 8 11 0 21 10 1 33 9 0
+-a,20e3,2217,2a,2a;2a,64b,ff0a,10d69,633,644,627,645,2a,2a,ac01;e33,20,e33|5 19|a,20e3,2217,2a,64b,ff0a,10d69,633,644,627,645,ac01,e33,20,e33|0 3 15|0 0:a,20e3,2217;1 1:2a,64b,ff0a,10d69,633,644,627,645;1 0:ac01;2 0:e33,20,e33|3 12|0 3 0 5 9 1 16 4 0
+-d0972,2a,2a,2a,1f44d,1f3fd,11a8,2a,2a,20,2217,2a,2a,2a;20,e33,20,2a,2a;||d0972,2a,1f44d,1f3fd,11a8,20,2217,2a,20,e33,20||0 0:d0972;0 1:2a,1f44d,1f3fd,11a8;0 0:20,2217;0 1:2a;1 1:20,e33,20|2 8 10 14|0 2 0 4 6 1 12 2 0 16 4 1
+-65,301,20,e9,fe0f,2a,600;20,2217,1f642,903|-1 14 18 -2 2 13 18 -4 17 18|65,301,20,e9,fe0f,2a,600,20,2217,1f642,903|0 -1 14 2 2 13 4 17 18|0 0:65,301,20,e9,fe0f,2a,600;1 0:20,2217,1f642,903||0 12 0
+-2a,2a;20,5a,d,a,61,5a;5a;d,a,20;2a,2a|15 10 -1 -3 15 -5 10 19|20,5a,d,a,61,5a,5a,d,a,20|3 8 15|1 1:20,5a,d,a,61,5a;2 1:5a;3 1:d,a,20|0 10|2 10 1
+-4f60,ac01,2a,2a,77c74,2a,2a,2a,4f60,1100|3 6 2 15 15 7 -2 12|4f60,ac01,77c74,2a,4f60,1100|0 2 4 1 2 11 3 -2 8|0 0:4f60,ac01;0 1:77c74;0 0:2a,4f60,1100|2 4|0 2 0 4 2 1 8 3 0
+-d,a,d,a,61,20,20,61,5b,2a,2a;d,a,2a,d,a,d,a,2a,2a,20,5a,20,20;2a,2a,2a,5a,5b,61,d,a|1 26 19 26 -4 38|d,a,d,a,61,20,20,61,5b,d,a,2a,d,a,d,a,20,5a,20,20,2a,5a,5b,61,d,a|0 1 20 1 16 20 2 -4 32|0 0:d,a,d,a,61,20,20,61,5b;1 1:d,a,2a,d,a,d,a;1 0:20,5a,20,20;2 0:2a,5a,5b,61,d,a|9 16|0 9 0 11 7 1 20 4 0 26 6 0
+-2a,2a,fe0f,2a,2a,2a,10d69,0,2a,2a,2a;2a,2a,ac01,2a,2a;2a,2a,2a;11a8,64b,634,651,200d,600|13 -2 16 26|2a,2a,fe0f,2a,10d69,0,2a,ac01,2a,11a8,64b,634,651,200d,600|1 9 16|0 0:2a,2a,fe0f;0 1:2a,10d69,0;1 1:2a,ac01;2 0:2a;3 0:11a8,64b,634,651,200d,600|3 7 7 9|0 3 0 5 4 1 13 2 1 19 7 0
+-;2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a;2a;2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a||||||
+-2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a;2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a|35 23 30 4 33 28 19 35||3 0 3|||
+-61,74a54,2a,2a,2a,301;2a,2a,10d69,5b,1f44d,1f3fd,1f642,634,651,1f469,200d,1f469,200d,1f467|15 23 21 0 1 -2 9 30|61,74a54,2a,301,2a,2a,10d69,5b,1f44d,1f3fd,1f642,634,651,1f469,200d,1f469,200d,1f467|0 13 21 3 7 28|0 0:61,74a54;0 0:2a,301;1 0:2a,2a,10d69,5b,1f44d,1f3fd,1f642,634,651,1f469,200d,1f469,200d,1f467||0 3 0 5 23 0
+-e0061,e33,2a,200c,e9;634,651,5b,5b,2a,2a,2a,2a,2a,2a,2a,200d;3762,42f,2a,301|20 27 5 18|e0061,e33,2a,200c,e9,634,651,5b,5b,2a,200d,3762,42f,2a,301|0 14 21 1 5 12|0 0:e0061,e33,2a,200c,e9;1 0:634,651,5b,5b;1 0:2a,200d;2 0:3762,42f,2a,301||0 10 0 16 6 0
+-2a,2a,e9,a;2a,2a,2a,61,2a,2a,2a,2217,d,a,1f44d,1f3fd,2a,2a,2a,2a;;2a,2a,721ce,42f,2a,2a,2a|23 36|e9,a,2a,61,2a,2217,d,a,1f44d,1f3fd,721ce,42f,2a|0 12 22|0 1:e9,a;1 0:2a,61;1 1:2a,2217,d,a,1f44d,1f3fd;3 0:721ce,42f;3 0:2a|0 2 4 12|2 2 1 6 2 0 10 8 1 24 3 0 29 1 0
+-2a,2a,1f642,200c,2a,2a,2a;1b803,ac01,1f642,5b,11a8,5b,1100;600,200d,2a,301,2a,1f469,200d,1f469,200d,1f467,61,fe0f,200c,5b,0;633,644,627,645,2217,65,301,2a,2a,20,1e94a,634,651|-3 27 36 49 14 29 13 14|1f642,200c,2a,1b803,ac01,1f642,5b,11a8,5b,1100,600,200d,2a,301,2a,1f469,200d,1f469,200d,1f467,61,fe0f,200c,5b,0,633,644,627,645,2217,65,301,20,1e94a,634,651|0 -3 23 1 32 43 2 10 25 3 9 10|0 1:1f642,200c;0 0:2a;1 0:1b803,ac01,1f642,5b,11a8,5b,1100;2 0:600,200d,2a,301,2a,1f469,200d,1f469,200d,1f467,61,fe0f,200c,5b,0;3 0:633,644,627,645,2217,65,301;3 0:20,1e94a,634,651|0 3|2 3 1 7 35 0 44 5 0
+-2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a;2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a|-4 8 20 12|2a|0 -4 0|1 0:2a||30 1 0
+-a,903,2217,e0061,301,61,ac01;633,644,627,645,2a,2a,2a,20;|19 4|a,903,2217,e0061,301,61,ac01,633,644,627,645,2a,20||0 0:a,903,2217,e0061,301,61,ac01;1 0:633,644,627,645;1 0:2a,20||0 12 0 14 2 0
+-2a,633,644,627,645,1100,d,a,2a,ac01,e9,20e3,2a,2a,1f1fa,1f1e6;e9,fe0f,e33,11a8,d,a;6701d,2a,2a,2a,2a|4 10 22 32 14 -5 -1 29|2a,633,644,627,645,1100,d,a,2a,ac01,e9,20e3,1f1fa,1f1e6,e9,fe0f,e33,11a8,d,a,6701d|0 4 10 1 20 26 3 -1 24|0 0:2a,633,644,627,645,1100,d,a,2a,ac01,e9,20e3;0 1:1f1fa,1f1e6;1 1:e9,fe0f,e33,11a8,d,a;2 1:6701d|12 24|0 12 0 14 12 1
+-5a,61,20,5b,5a,61||5a,61,20,5b,5a,61||0 0:5a,61,20,5b,5a,61||0 6 0
+-2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a;2a,2a,2a,2a,2a;2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a;2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a||2a||3 0:2a||54 1 0
+-65,301,600,2a,2a,2a,11a8,e33,2a;ff0a,2a,2a,2a,2a,e0061,2217,42f,fe0f,42f||65,301,600,2a,11a8,e33,2a,ff0a,2a,2a,e0061,2217,42f,fe0f,42f||0 0:65,301,600;0 1:2a,11a8,e33,2a;1 1:ff0a;1 0:2a,2a,e0061,2217,42f,fe0f,42f|3 8|0 3 0 5 5 1 12 8 0
+-200c;11a8,3e411,2217;1e94a,2a,2a,2a;0,2a,2a,2a,11a8,ff0a,ac01,11a8,1f3fd,2a,634,651,2a,2a,2a,2a;1f469,200d,1f469,200d,1f467,4ac2c,6f806,634,651|17 13 4 41|200c,11a8,3e411,2217,1e94a,2a,0,2a,11a8,ff0a,ac01,11a8,1f3fd,2a,634,651,1f469,200d,1f469,200d,1f467,4ac2c,6f806,634,651|1 4 33|0 0:200c;1 0:11a8,3e411,2217;2 0:1e94a;2 1:2a;3 1:0;3 0:2a,11a8,ff0a,ac01,11a8,1f3fd,2a,634,651;4 0:1f469,200d,1f469,200d,1f467,4ac2c,6f806,634,651|7 9|0 7 0 9 2 1 13 10 0 27 14 0
+-ff0a,fffd,d,a,448,e0061,1f642,11a8,2a,2a,1f642;fe0f,2a,2a,ff0a,2217,2a,2a,ff0a,e33,4f60,fe0f,fe0f||ff0a,fffd,d,a,448,e0061,1f642,11a8,1f642,fe0f,ff0a,2217,ff0a,e33,4f60,fe0f,fe0f||0 0:ff0a,fffd,d,a,448,e0061,1f642,11a8;0 1:1f642;1 1:fe0f;1 0:ff0a,2217;1 0:ff0a,e33,4f60,fe0f,fe0f|10 13|0 10 0 12 3 1 17 2 0 21 5 0
+-d,a,1f3fd,1f44d,1f3fd,2a,2a;2a,2a;301,fffd,1f3fd,e9,2a,2a,e33,301,1f44d,1f3fd,634,651;e33,2a,2a,2217||d,a,1f3fd,1f44d,1f3fd,2a,2a,301,fffd,1f3fd,e9,e33,301,1f44d,1f3fd,634,651,e33,2217||0 0:d,a,1f3fd,1f44d,1f3fd;1 1:2a,2a;2 1:301,fffd,1f3fd,e9;2 0:e33,301,1f44d,1f3fd,634,651;3 0:e33;3 0:2217|8 15|0 8 0 10 7 1 19 9 0 30 1 0
+-634,651;e0061,b0928,e0061,200c,2217,448,65,301,11a8,903,1f642,1f469,200d,1f469,200d,1f467|6 0 -4 7 22 6 22 7|634,651,e0061,b0928,e0061,200c,2217,448,65,301,11a8,903,1f642,1f469,200d,1f469,200d,1f467|1 -4 7|0 0:634,651;1 0:e0061,b0928,e0061,200c,2217,448,65,301,11a8,903,1f642,1f469,200d,1f469,200d,1f467||0 25 0
+-ac01,2a;1f469,200d,1f469,200d,1f467,200c,20e3,ac01,11a8,1f642,10d69,a,903,1f469,200d,1f469,200d,1f467;2a,2a,10d69,2a,2a,fe0f,64b,903,5b,fe0f;10d69,200d,2a,2a,20e3||ac01,2a,1f469,200d,1f469,200d,1f467,200c,20e3,ac01,11a8,1f642,10d69,a,903,1f469,200d,1f469,200d,1f467,2a,2a,10d69,2a,2a,fe0f,64b,903,5b,fe0f,10d69,200d,2a,2a,20e3||0 0:ac01,2a;1 0:1f469,200d,1f469,200d,1f467,200c,20e3,ac01,11a8,1f642,10d69,a,903,1f469,200d,1f469,200d,1f467;2 0:2a,2a,10d69,2a,2a,fe0f,64b,903,5b,fe0f;3 0:10d69,200d,2a,2a,20e3||0 45 0
+-2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a;2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a;2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a,2a|1 4 -4 41 52 46||1 -4 0|||
+-200c,fe0f,ac01,2a,2a;2a,ff0a,2a,2a,d,a,2a,2a,2a,fffd|9 13 3 8|200c,fe0f,ac01,2a,ff0a,d,a,2a,fffd|0 5 7 1 3 5|0 0:200c,fe0f,ac01;1 1:2a,ff0a;1 0:d,a;1 0:2a,fffd|3 5|0 3 0 5 2 1 9 2 0 13 2 0
