@@ -1,0 +1,103 @@
+name: Telegram list timing
+on:
+  push:
+    branches: [ci/telegram-list-fair2]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: telegram-list-fair2
+  cancel-in-progress: true
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [ChatModeTypes]
+        build: [new]
+    env: {DEBIAN_FRONTEND: noninteractive}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Packages
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo apt-get update -q
+          sudo apt-get install -yq ca-certificates curl git python3 clang-18 lld-18 llvm-18 cmake ninja-build meson nasm gperf make patch perl pkg-config gcc \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev \
+            libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev \
+            libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwebkit2gtk-4.1-dev zstd > /dev/null
+          rustup update stable --no-self-update
+          sudo mkdir -p /opt/swift
+          curl -sSf https://download.swift.org/swift-6.4.4-release/ubuntu2404/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-ubuntu24.04.tar.gz | sudo tar xz --strip-components=1 -C /opt/swift
+          echo /opt/swift/usr/bin >> "$GITHUB_PATH"
+      - name: The build
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          cd ~ && gh run download 53121208515 -R $GITHUB_REPOSITORY -n work-app-${{ matrix.build == 'before' && 'before' || 'after' }} -D pack
+          zstd -dc pack/work-app.tar.zst | tar x && rm -r pack
+      - name: Tests
+        working-directory: /home/runner/work-app/telegram-macos
+        run: |
+          sudo apt-get install -yq strace xvfb dbus-x11 mesa-vulkan-drivers > /dev/null
+          python3 -B - <<'PY'
+          import os, pathlib, subprocess, sys
+          sys.path.insert(0, "packages/TelegramHost"); sys.argv = ["build.py"]
+          import build
+          engine = (pathlib.Path.cwd() / "../telegram-engine").resolve()
+          env = os.environ | build.variables(engine, native_library=build.engine_library(engine, 4))
+          (pathlib.Path.home() / "env.sh").write_text("".join(f"export {k}='{v}'\n" for k, v in env.items() if k not in os.environ))
+          PY
+          case ${{ matrix.build }} in new|tests) git apply $GITHUB_WORKSPACE/list-marks.patch;; esac
+          cp $GITHUB_WORKSPACE/PreviewTimeTests.swift packages/ChatModeTypes/Tests/ChatModeTypesTests/MessageTextUtils/
+          sed -i '/testTarget(name: "PeerInfoHeaderActionsTests"/d' packages/PeerInfoUI/Package.swift; sed -i "s/ChatHistoryMediaModeTests()\\.sharedCardAccount/ChatHistoryMediaModeTests(name: \"x\", testClosure: { _ in }).sharedCardAccount/" packages/ChatUI/Tests/ChatUITests/ChatLoomDrawnRowChromeTests.swift
+          set +e; . ~/env.sh; export TELEGRAM_RUST_STANDALONE=1
+          xvfb-run -a -s "-screen 0 1400x900x24" dbus-run-session swift test --manifest-cache none --package-path packages/${{ matrix.package }} --scratch-path ~/t-${{ matrix.build }} ${{ matrix.build != 'tests' && '--filter PreviewTimeTests -c release -Xswiftc -enable-testing' || '' }} --jobs 4 -Xswiftc -use-ld=lld -Xlinker -z -Xlinker nostart-stop-gc -Xlinker -lfreetype -Xlinker -lfontconfig > ~/all.log 2>&1; echo "EXIT $?"
+          grep TIME ~/all.log; grep -oE "Test Case '[^']+' (passed|failed)" ~/all.log | sort -u | cut -d"'" -f3 | sort | uniq -c; grep -E "^Test Case .* failed" ~/all.log | sort -u; grep -E "error:|undefined|crashed" ~/all.log | cut -c1-400 | sort -u | head -40; grep -iE 'fatal|out of range' ~/all.log | head -5; tail -8 ~/all.log | cut -c1-500
+
+          strace -f -qq -s 20000 -e trace=execve -o ~/trace xvfb-run -a dbus-run-session swift test --skip-build --manifest-cache none --package-path packages/ChatModeTypes --scratch-path ~/t-${{ matrix.build }} --filter PreviewTimeTests -c release -Xswiftc -enable-testing -Xswiftc -use-ld=lld -Xlinker -z -Xlinker nostart-stop-gc -Xlinker -lfreetype -Xlinker -lfontconfig > ~/again.log 2>&1; echo "AGAIN $?"
+          find ~/t-${{ matrix.build }} -maxdepth 5 \( -name "*.xctest" -o -name "*runner*" -o -name "*.resources" \) | head -40
+          cd ~; cp env.sh env-${{ matrix.build }}.sh
+          python3 - ${{ matrix.build }} <<'PY'
+          import json,os,re,sys,subprocess
+          b=sys.argv[1]; runs=[]
+          for l in open("trace",errors="replace"):
+              m=re.match(r'\d+ +execve\("([^"]*)", (\[.*\]), 0x',l)
+              if m and f"/t-{b}/" in m[1]: runs.append([m[1]]+json.loads(m[2])[1:])
+          for r in runs: print("ARGV",r)
+          argv=runs[-1]; json.dump(argv,open(f"argv-{b}.json","w"))
+          products=re.match(r"(.*/(?:Products/[^/]*|release))/",argv[0])[1]
+          home=os.path.expanduser("~")+"/"
+          keep=[os.path.join(products,f)[len(home):] for f in os.listdir(products) if not f.endswith((".a",".o",".swiftmodule",".modulemap",".swiftdoc",".json"))]
+          open("list","w").write("\n".join(keep+[f"env-{b}.sh",f"argv-{b}.json","work-app/telegram-macos/Telegram-Mac/en.lproj/Localizable.strings"])+"\n")
+          PY
+          tar ch -T list | zstd -3 -T0 > fair.tar.zst; ls -la fair.tar.zst
+      - uses: actions/upload-artifact@v4
+        with: {name: "fair-${{ matrix.build }}", path: ~/fair.tar.zst, retention-days: 3}
+  compare:
+    needs: tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env: {DEBIAN_FRONTEND: noninteractive, GH_TOKEN: "${{ github.token }}"}
+    steps:
+      - name: Packages
+        run: |
+          sudo apt-get update -q; sudo apt-get install -yq libwebkit2gtk-4.1-0 libpulse0 libpipewire-0.3-0 libasound2t64 libgbm1 libxkbcommon-x11-0 libxtst6 libfontconfig1 libfreetype6 mesa-vulkan-drivers xvfb dbus-x11 zstd > /dev/null
+          sudo mkdir -p /opt/swift
+          curl -sSf https://download.swift.org/swift-6.4.4-release/ubuntu2404/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-ubuntu24.04.tar.gz | sudo tar xz --strip-components=1 -C /opt/swift
+          cd ~; for b in before after new; do gh run download $([ $b = new ] && echo $GITHUB_RUN_ID || echo 53161817356) -R $GITHUB_REPOSITORY -n fair-$b -D p-$b; zstd -dc p-$b/fair.tar.zst | tar x; done
+      - name: Compare
+        run: |
+          cd ~; lscpu | grep "Model name"; export PATH=/opt/swift/usr/bin:$PATH
+          for order in "before after new" "after new before" "new before after" "before new after" "new after before" "after before new"; do for b in $order; do
+            (set +e; . ~/env-$b.sh; xvfb-run -a dbus-run-session $HOME/t-$b/out/Products/Release-linux-x86_64/ChatModeTypesTests-test-runner ChatModeTypesTests.PreviewTimeTests/testTimeOfTwoHundredLines > out-$b.log 2>&1; echo "RUN $b exit $?"; grep -q TIME out-$b.log || tail -5 out-$b.log; grep TIME out-$b.log | sed "s/^TIME/FAIR $b/" | cut -d"|" -f1,2 | tee -a fair.txt)
+          done; done
+          python3 - <<'PY'
+          import re,collections
+          d=collections.defaultdict(list)
+          for l in open("fair.txt"):
+              m=re.match(r"FAIR (\w+) (.*?): 200 lines (\d+) us",l)
+              d[m[2],m[1]].append(int(m[3]))
+          for n in dict.fromkeys(k[0] for k in d): print("SUM",n,{b:(sorted(d[n,b])[len(d[n,b])//2],min(d[n,b]),max(d[n,b])) for b in("before","after","new")})
+          PY
