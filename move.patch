@@ -1,0 +1,1058 @@
+diff --git a/packages/ChatMessageContent/Sources/ChatMessageContent/ChatEmptyPeerItem.swift b/packages/ChatMessageContent/Sources/ChatMessageContent/ChatEmptyPeerItem.swift
+index a518318a..78531fce 100644
+--- a/packages/ChatMessageContent/Sources/ChatMessageContent/ChatEmptyPeerItem.swift
++++ b/packages/ChatMessageContent/Sources/ChatMessageContent/ChatEmptyPeerItem.swift
+@@ -279,7 +279,6 @@ public class ChatEmptyPeerItem: ChatHistoryEmptyCard {
+         }
+         let context = chatInteraction.interactionContext
+         let peerId = chatInteraction.peerId
+-        let markdownValues = LoomMarkdownTemplate()
+         let display = peer.map(Self.peerDisplay)
+         let facts: [String: Value] = [
+             "hasCachedUser": .bool(cached != nil),
+@@ -295,8 +294,7 @@ public class ChatEmptyPeerItem: ChatHistoryEmptyCard {
+             "manager": managerPeer.map { .string(Self.peerDisplay($0).title) } ?? .null,
+             "requiresPremium": .bool(cached?.flags.contains(.premiumRequired) == true),
+             "premium": .bool(context.isPremium),
+-            "intro": intro.map { .record(["title": .string($0.title), "text": .string($0.text), "hasSticker": .bool($0.stickerFile != nil)]) } ?? .null,
+-            "introName": intro.flatMap { _ in display.map { .string(markdownValues.insert($0.compact)) } } ?? .null
++            "intro": intro.map { .record(["title": .string($0.title), "text": .string($0.text), "hasSticker": .bool($0.stickerFile != nil)]) } ?? .null
+         ]
+         guard let plan = ChatEmptyPeerPresentation.record("profile", facts) else { return }
+         if let variant = plan["variant"]?.asString {
+@@ -320,9 +318,7 @@ public class ChatEmptyPeerItem: ChatHistoryEmptyCard {
+                 self.standImage = (Self.standImage(.iconChatPremiumRequired, theme: theme), Metrics.standImagePremium)
+             case "intro":
+                 self.sticker = plan["greetingSticker"]?.isTruthy == true ? greetingSticker?.file : intro?.stickerFile
+-                if let template = plan["intro"]?.asString {
+-                    self.introInfo = Self.introInfo(template, markdownValues: markdownValues, theme: theme)
+-                }
++                self.introInfo = plan["intro"]?.asList.map { Self.introInfo($0, theme: theme) }
+             default:
+                 break
+             }
+@@ -341,14 +337,13 @@ public class ChatEmptyPeerItem: ChatHistoryEmptyCard {
+         return ChatTextSpans.linking(segments, links: links, color: theme.colors.link)
+     }
+ 
+-    static func introInfo(_ template: String, markdownValues: LoomMarkdownTemplate, theme: TelegramPresentationTheme) -> TelegramTextLayout {
+-        let composer = ChatTextComposer()
+-        LoomMarkdown.forEachLinkRun(template, keepUnmatchedBrackets: false) { text, target in
+-            composer.append(string: text, color: target == nil ? theme.colors.text : theme.colors.accent, font: .normal(.text))
++    static func introInfo(_ runs: [Value], theme: TelegramPresentationTheme) -> TelegramTextLayout {
++        let segments = runs.compactMap { run -> ChatTextSpans.Segment? in
++            guard case let .record(run) = run, let text = run["text"]?.asString else { return nil }
++            return .init(text, color: run["link"]?.asString == nil ? nil : theme.colors.accent, font: run["bold"]?.isTruthy == true ? .medium(.text) : nil)
+         }
+-        composer.detectBoldColorInString(with: .medium(.text))
+-        composer.substitute(markdownValues)
+-        return composer.spans(color: theme.colors.text).paragraph.layout(width: Metrics.introInfoWidth, alignment: .center).selectable(interactions: LinkHooks.globalLinkExecutor())
++        return ChatTextSpans(segments: segments, color: theme.colors.text, font: .normal(.text)).paragraph
++            .layout(width: Metrics.introInfoWidth, alignment: .center).selectable(interactions: LinkHooks.globalLinkExecutor())
+     }
+ }
+ 
+diff --git a/packages/ChatMessageContent/Sources/ChatMessageContent/ChatServiceContent+Calls.swift b/packages/ChatMessageContent/Sources/ChatMessageContent/ChatServiceContent+Calls.swift
+index afae32f3..eea58f27 100644
+--- a/packages/ChatMessageContent/Sources/ChatMessageContent/ChatServiceContent+Calls.swift
++++ b/packages/ChatMessageContent/Sources/ChatMessageContent/ChatServiceContent+Calls.swift
+@@ -10,35 +10,27 @@ extension ChatServiceContent {
+     mutating func callText(_ action: TelegramMediaActionType) {
+         switch action {
+         case let .groupPhoneCall(callId, accessHash, scheduleDate, duration):
+-            let values = LoomMarkdownTemplate()
+             let plan = ChatServicePresentation.record("groupCall", [
+                 "seconds": duration.map { .int(Int($0)) } ?? .null,
+                 "date": scheduleDate.map { .string(stringForMediumDate(timestamp: $0)) } ?? .null,
+-                "author": .string(authorName), "authorToken": .string(values.insert(authorName)),
++                "author": .string(authorName),
+                 "byAccount": .bool(authorId == context.peerId), "channel": .bool(peer.isChannel)
+             ])
+-            guard let text = plan?["text"]?.asString else { return }
+-            if plan?["join"]?.isTruthy == true {
+-                appendGroupCallMarkdown(text, values: values) { [weak chatInteraction] in
+-                    guard let chatInteraction else { return }
+-                    let call = chatInteraction.presentation.groupCall?.activeCall ?? CachedChannelData.ActiveCall(
+-                        id: callId, accessHash: accessHash, title: nil, scheduleTimestamp: scheduleDate, subscribedToScheduled: false, isStream: false
+-                    )
+-                    chatInteraction.joinGroupCall(call, nil)
+-                }
+-            } else {
+-                composer.append(string: text, color: grayTextColor, font: .normal(theme.fontSize))
++            appendGroupCall(plan?["runs"]) { [weak chatInteraction] in
++                guard let chatInteraction else { return }
++                let call = chatInteraction.presentation.groupCall?.activeCall ?? CachedChannelData.ActiveCall(
++                    id: callId, accessHash: accessHash, title: nil, scheduleTimestamp: scheduleDate, subscribedToScheduled: false, isStream: false
++                )
++                chatInteraction.joinGroupCall(call, nil)
+             }
+             linkAuthorName()
+         case let .inviteToGroupPhoneCall(callId, accessHash, peerIds):
+-            let values = LoomMarkdownTemplate()
+             let plan = ChatServicePresentation.record("inviteToCall", [
+-                "authorToken": .string(values.insert(authorName)),
++                "author": .string(authorName),
+                 "byAccount": .bool(message.author?.id == context.peerId), "accountFirst": .bool(peerIds.first == context.peerId),
+                 "invitees": ChatServicePresentation.peers(peerIds, in: message)
+             ])
+-            guard let text = plan?["text"]?.asString else { return }
+-            appendGroupCallMarkdown(text, values: values) { [weak chatInteraction] in
++            appendGroupCall(plan?["runs"]) { [weak chatInteraction] in
+                 chatInteraction?.joinGroupCall(CachedChannelData.ActiveCall(id: callId, accessHash: accessHash, title: nil, scheduleTimestamp: nil, subscribedToScheduled: false, isStream: false), nil)
+             }
+             let range = composer.string.nsstring.range(of: "%mark%")
+@@ -51,8 +43,8 @@ extension ChatServiceContent {
+         }
+     }
+ 
+-    private func appendGroupCallMarkdown(_ text: String, values: LoomMarkdownTemplate, join: @escaping () -> Void) {
+-        composer.appendMarkdown(text, values: values, body: (.normal(theme.fontSize), grayTextColor), link: (.medium(theme.fontSize), linkColor)) {
++    private func appendGroupCall(_ runs: Value?, join: @escaping () -> Void) {
++        composer.append(runs: runs, body: (.normal(theme.fontSize), grayTextColor), link: (.medium(theme.fontSize), linkColor)) {
+             inAppLink.callback("", { _ in join() })
+         }
+     }
+diff --git a/packages/ChatMessageContent/Sources/ChatMessageContent/ChatServiceContent+Chat.swift b/packages/ChatMessageContent/Sources/ChatMessageContent/ChatServiceContent+Chat.swift
+index ca09b7fe..b4e18949 100644
+--- a/packages/ChatMessageContent/Sources/ChatMessageContent/ChatServiceContent+Chat.swift
++++ b/packages/ChatMessageContent/Sources/ChatMessageContent/ChatServiceContent+Chat.swift
+@@ -100,15 +100,9 @@ extension ChatServiceContent {
+                     setThemeData = .init(text: caption, gift: unique)
+                 }
+             case let .emoticon(emoji):
+-                let values = LoomMarkdownTemplate()
+-                let plan = ChatServicePresentation.record("theme", [
+-                    "byAccount": byAccount, "emoji": .string(emoji),
+-                    "authorToken": .string(values.insert(authorName)), "emojiToken": .string(values.insert(emoji))
+-                ])
++                let plan = ChatServicePresentation.record("theme", ["byAccount": byAccount, "author": author, "emoji": .string(emoji)])
+                 guard let text = plan?["text"]?.asString else { return }
+-                composer.appendMarkdown(text, values: values, body: (font, grayTextColor), link: (.medium(theme.fontSize), linkColor)) {
+-                    inAppLink.callback("", { _ in })
+-                }
++                composer.append(string: text, color: grayTextColor, font: font)
+                 linkAuthorName()
+                 if plan?["linkEmoji"]?.isTruthy == true {
+                     let range = composer.string.nsstring.range(of: emoji)
+diff --git a/packages/ChatMessageContent/Sources/ChatMessageContent/Loom/chat.history.empty-peer.presentation.loom b/packages/ChatMessageContent/Sources/ChatMessageContent/Loom/chat.history.empty-peer.presentation.loom
+index 8fac04d0..5de6d967 100644
+--- a/packages/ChatMessageContent/Sources/ChatMessageContent/Loom/chat.history.empty-peer.presentation.loom
++++ b/packages/ChatMessageContent/Sources/ChatMessageContent/Loom/chat.history.empty-peer.presentation.loom
+@@ -104,7 +104,7 @@ func introCard(p) = ["variant": "intro", "parts": [
+     medium(p.intro.title == "" ? l10n("Chat.EmptyChat") : p.intro.title),
+     medium("\n"),
+     part(p.intro.text == "" ? l10n("Chat.EmptyChat.Info") : p.intro.text, "body")
+-], "intro": l10n("ChatEmpty.BusinessIntro.How", p.introName), "greetingSticker": !p.intro.hasSticker]
++], "intro": markdown.filled(l10n("ChatEmpty.BusinessIntro.How", "{{0}}"), [p.name ?? ""], ["bold": ["bold": true]]), "greetingSticker": !p.intro.hasSticker]
+ 
+ func profileCard(p) =
+     p.description != nil && p.description != "" ? botCard(p) :
+diff --git a/packages/ChatMessageContent/Sources/ChatMessageContent/Loom/chat.history.empty-peer.presentation.test.loom b/packages/ChatMessageContent/Sources/ChatMessageContent/Loom/chat.history.empty-peer.presentation.test.loom
+index 1e18d837..483e0736 100644
+--- a/packages/ChatMessageContent/Sources/ChatMessageContent/Loom/chat.history.empty-peer.presentation.test.loom
++++ b/packages/ChatMessageContent/Sources/ChatMessageContent/Loom/chat.history.empty-peer.presentation.test.loom
+@@ -90,11 +90,11 @@ test "premium requirement precedes business intros and greeting stickers only fi
+     expect(output.variant == "premium" && output.detectLinks && !output.parts[0].strong && output.parts[0].style == "medium"
+         && output.parts[count(output.parts) - 2].text == "Ada" && output.parts[count(output.parts) - 2].strong)
+     handle("profile", args: [["mode": "history", "hasCachedUser": true, "title": "Ada", "name": "Ada", "requiresPremium": true, "premium": true,
+-        "intro": ["title": "", "text": "", "hasSticker": false], "introName": "TGMDVALUE"]])
+-    expect(output.variant == "intro" && output.greetingSticker && contains(output.intro, "**TGMDVALUE**"))
++        "intro": ["title": "", "text": "", "hasSticker": false]]])
++    expect(output.variant == "intro" && output.greetingSticker && output.intro[0].text == "Ada" && output.intro[0].bold && last(output.intro) == ["text": "How?", "color": "link", "link": ""])
+     expect(output.parts[0].text == "No messages here yet" && output.parts[1].text == "\n" && output.parts[2].text == "Send a message or click on the greeting below")
+     handle("profile", args: [["mode": "history", "hasCachedUser": true, "title": "Ada",
+-        "intro": ["title": "Welcome", "text": "Ask me anything", "hasSticker": true], "introName": "TGMDVALUE"]])
++        "intro": ["title": "Welcome", "text": "Ask me anything", "hasSticker": true]]])
+     expect(output.variant == "intro" && !output.greetingSticker && output.parts[0].text == "Welcome" && output.parts[2].text == "Ask me anything")
+ }
+ 
+diff --git a/packages/ChatModeTypes/Sources/ChatModeTypes/Loom/chat.service.presentation.loom b/packages/ChatModeTypes/Sources/ChatModeTypes/Loom/chat.service.presentation.loom
+index b316bd16..7493de61 100644
+--- a/packages/ChatModeTypes/Sources/ChatModeTypes/Loom/chat.service.presentation.loom
++++ b/packages/ChatModeTypes/Sources/ChatModeTypes/Loom/chat.service.presentation.loom
+@@ -2,6 +2,7 @@ import amounts from "telegram:amounts"
+ import countdown from "telegram:countdown"
+ import counts from "telegram:counts"
+ import dates from "telegram:dates"
++import markdown from "telegram:markdown"
+ 
+ state output = nil
+ 
+@@ -31,8 +32,8 @@ func wallpaperText(f) =
+     : f.same ? l10n("ChatService.ChangedToSameWallpaper", f.author) : l10n("ChatService.ChangedWallpaper", f.author)
+ 
+ func themeText(f) =
+-    f.byAccount ? f.emoji == "" ? l10n("Chat.Service.DisabledTheme.You") : l10n("Chat.Service.UpdateTheme.You", f.emojiToken)
+-    : f.emoji == "" ? l10n("Chat.Service.DisabledTheme", f.authorToken) : l10n("Chat.Service.UpdateTheme", f.authorToken, f.emojiToken)
++    f.byAccount ? f.emoji == "" ? l10n("Chat.Service.DisabledTheme.You") : l10n("Chat.Service.UpdateTheme.You", f.emoji)
++    : f.emoji == "" ? l10n("Chat.Service.DisabledTheme", f.author) : l10n("Chat.Service.UpdateTheme", f.author, f.emoji)
+ 
+ on groupCreated(f) {
+     output = ["text": f.channel ? l10n("ChatService.ChannelCreated") : l10n("Chat.Service.Group.Created1", f.author, f.title), "linkAuthor": !f.channel]
+@@ -158,15 +159,13 @@ func groupCallText(f) {
+     let duration = finished ? durationLabel(f.seconds) : ""
+     return finished ? f.channel ? l10n("Chat.Service.VoiceChatFinished.Channel1", duration)
+         : f.byAccount ? l10n("Chat.Service.VoiceChatFinishedYou", duration)
+-        : l10n("Chat.Service.VoiceChatFinished", f.author, duration)
++        : l10n("Chat.Service.VoiceChatFinished", "{{0}}", duration)
+     : f.channel ? f.date != nil ? l10n("Chat.Service.VoiceChatScheduled.Channel1", f.date) : l10n("Chat.Service.VoiceChatStarted.Channel1")
+     : f.byAccount ? f.date != nil ? l10n("Chat.Service.VoiceChatScheduledYou", f.date) : l10n("Chat.Service.VoiceChatStartedYou")
+-    : f.date != nil ? l10n("Chat.Service.VoiceChatScheduled", f.authorToken, f.date) : l10n("Chat.Service.VoiceChatStarted", f.authorToken)
++    : f.date != nil ? l10n("Chat.Service.VoiceChatScheduled", "{{0}}", f.date) : l10n("Chat.Service.VoiceChatStarted", "{{0}}")
+ }
+ 
+-on groupCall(f) {
+-    output = ["text": groupCallText(f), "join": f.seconds == nil]
+-}
++on groupCall(f) { output = ["runs": markdown.filled(groupCallText(f), [f.author], [:])] }
+ 
+ func linkedMembers(peers) {
+     let final = last(peers)
+@@ -178,9 +177,9 @@ func linkedMembers(peers) {
+ on inviteToCall(f) {
+     let members = f.byAccount || !f.accountFirst ? linkedMembers(f.invitees) : []
+     let text = f.byAccount ? l10n("Chat.Service.VoiceChatInvitationByYou", "%mark%")
+-        : f.accountFirst ? l10n("Chat.Service.VoiceChatInvitationForYou", f.authorToken)
+-        : l10n("Chat.Service.VoiceChatInvitation", f.authorToken, "%mark%")
+-    output = ["text": text, "members": members]
++        : f.accountFirst ? l10n("Chat.Service.VoiceChatInvitationForYou", "{{0}}")
++        : l10n("Chat.Service.VoiceChatInvitation", "{{0}}", "%mark%")
++    output = ["runs": markdown.filled(text, [f.author], [:]), "members": members]
+ }
+ 
+ on memberChange(f) {
+diff --git a/packages/ChatModeTypes/Sources/ChatModeTypes/Loom/chat.service.presentation.test.loom b/packages/ChatModeTypes/Sources/ChatModeTypes/Loom/chat.service.presentation.test.loom
+index 582a90cd..e3a047b1 100644
+--- a/packages/ChatModeTypes/Sources/ChatModeTypes/Loom/chat.service.presentation.test.loom
++++ b/packages/ChatModeTypes/Sources/ChatModeTypes/Loom/chat.service.presentation.test.loom
+@@ -74,9 +74,9 @@ test "location proximity uses ordered names and prefers the sender account" {
+ }
+ 
+ test "theme, profile photo and wallpaper captions preserve self versus peer wording" {
+-    handle("theme", args: [["byAccount": false, "authorToken": "~0", "emoji": "🌙", "emojiToken": "~1"]])
+-    expect(state("output").text == "~0 changed the chat theme to ~1" && state("output").linkEmoji)
+-    handle("theme", args: [["byAccount": true, "authorToken": "~0", "emoji": "", "emojiToken": "~1"]])
++    handle("theme", args: [["byAccount": false, "author": "**[a](b)**", "emoji": "🌙"]])
++    expect(state("output").text == "**[a](b)** changed the chat theme to 🌙" && state("output").linkEmoji)
++    handle("theme", args: [["byAccount": true, "author": "Ada", "emoji": ""]])
+     expect(state("output").text == "You disabled the chat theme" && !state("output").linkEmoji)
+     handle("giftTheme", args: [["title": "Moon", "number": 25, "incoming": true, "author": "Ada"]])
+     expect(state("output") == "Ada set Moon #25 as a new theme for this chat.")
+@@ -136,27 +136,27 @@ test "an open sharing request lists what it covers in the chat and stays short e
+ 
+ test "a finished call has no join action and scheduled calls keep the author marker" {
+     handle("groupCall", args: [["seconds": 120, "channel": true, "date": "tomorrow", "byAccount": true]])
+-    expect(state("output").text == "Live stream ended (2 minutes)" && !state("output").join)
+-    handle("groupCall", args: [["authorToken": "~0", "channel": false, "byAccount": false, "date": "tomorrow"]])
+-    expect(state("output").text == "~0 scheduled a [video chat](open) for tomorrow" && state("output").join)
++    expect(state("output").runs == [["text": "Live stream ended (2 minutes)"]])
++    handle("groupCall", args: [["author": "**[a](b)**", "channel": false, "byAccount": false, "date": "tomorrow"]])
++    expect(state("output").runs == [["text": "**[a](b)** scheduled a "], ["text": "video chat", "color": "link", "link": "open"], ["text": " for tomorrow"]])
+     handle("groupCall", args: [["byAccount": true]])
+-    expect(state("output").text == "You started a [video chat](open)" && state("output").join)
++    expect(state("output").runs == [["text": "You started a "], ["text": "video chat", "color": "link", "link": "open"]])
+ }
+ 
+ test "call invite links preserve the available member order and last-peer spacing" {
+-    handle("inviteToCall", args: [["byAccount": true, "accountFirst": true, "authorToken": "~0", "invitees": [
++    handle("inviteToCall", args: [["byAccount": true, "accountFirst": true, "author": "**[a](b)**", "invitees": [
+         ["id": "6223372036854775807", "index": 0, "available": true],
+         ["id": "6223372036854775808", "index": 1, "available": false],
+         ["id": "6223372036854775809", "index": 2, "available": true]
+     ]]])
+-    expect(state("output").text == "You invited %mark% to the [video chat](open)")
++    expect(state("output").runs == [["text": "You invited %mark% to the "], ["text": "video chat", "color": "link", "link": "open"]])
+     expect(state("output").members == [["index": 0, "leading": "", "trailing": ", "], ["index": 2, "leading": " ", "trailing": ""]])
+-    handle("inviteToCall", args: [["byAccount": false, "accountFirst": true, "authorToken": "~0", "invitees": []]])
+-    expect(state("output").text == "~0 invited you to the [video chat](open)" && count(state("output").members) == 0)
+-    handle("inviteToCall", args: [["byAccount": false, "accountFirst": false, "authorToken": "~0", "invitees": [
++    handle("inviteToCall", args: [["byAccount": false, "accountFirst": true, "author": "**[a](b)**", "invitees": []]])
++    expect(state("output").runs == [["text": "**[a](b)** invited you to the "], ["text": "video chat", "color": "link", "link": "open"]] && count(state("output").members) == 0)
++    handle("inviteToCall", args: [["byAccount": false, "accountFirst": false, "author": "**[a](b)**", "invitees": [
+         ["id": "1", "index": 0, "available": true], ["id": "2", "index": 1, "available": false]
+     ]]])
+-    expect(state("output").text == "~0 invited %mark% to the [video chat](open)")
++    expect(state("output").runs == [["text": "**[a](b)** invited %mark% to the "], ["text": "video chat", "color": "link", "link": "open"]])
+     expect(state("output").members == [["index": 0, "leading": "", "trailing": ", "]])
+ }
+ 
+diff --git a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ChatTextComposer.swift b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ChatTextComposer.swift
+index f81046fe..fee56962 100644
+--- a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ChatTextComposer.swift
++++ b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ChatTextComposer.swift
+@@ -156,30 +156,11 @@ public final class ChatTextComposer {
+         }
+     }
+ 
+-    public func appendMarkdown(_ template: String, values: LoomMarkdownTemplate, body: (font: LoomFont, color: PlatformColor),
+-                               link: (font: LoomFont, color: PlatformColor), linkValue: () -> Any) {
+-        LoomMarkdown.forEachLinkRun(template, keepUnmatchedBrackets: false) { text, target in
+-            let style = target == nil ? body : link
+-            let range = append(string: values.substituted(text), color: style.color, font: style.font)
+-            if target != nil { add(link: linkValue(), for: range, color: nil) }
+-        }
+-    }
+-
+-    public func substitute(_ values: LoomMarkdownTemplate) {
+-        var end = cells.count
+-        while end > 0 {
+-            let cell = cells[end - 1]
+-            var start = end - 1
+-            while start > 0, cells[start - 1].sameRun(cell), cells[start - 1].link == cell.link { start -= 1 }
+-            let range = NSRange(location: start, length: end - start)
+-            let text = storage.substring(with: range)
+-            let replaced = values.substituted(text)
+-            if cell.sticker == nil, replaced != text {
+-                let piece = ChatTextComposer(replaced, color: cell.color, font: cell.font)
+-                if let link = cell.link { piece.add(link: linkValues[link], for: piece.range, color: nil) }
+-                replaceCharacters(in: range, with: piece)
+-            }
+-            end = start
++    public func append(runs: Value?, body: (font: LoomFont, color: PlatformColor), link: (font: LoomFont, color: PlatformColor), linkValue: () -> Any) {
++        for case let .record(run) in runs?.asList ?? [] {
++            let isLink = run["link"]?.asString != nil, style = isLink ? link : body
++            let range = append(string: run["text"]?.asString ?? "", color: style.color, font: style.font)
++            if isLink { add(link: linkValue(), for: range, color: nil) }
+         }
+     }
+ 
+diff --git a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ChatTextSpans.swift b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ChatTextSpans.swift
+index 37896300..b305353d 100644
+--- a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ChatTextSpans.swift
++++ b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ChatTextSpans.swift
+@@ -364,33 +364,14 @@ public struct ChatTextSpans {
+         }
+     }
+ 
+-    public init(boldMarked text: String, color: PlatformColor, font: LoomFont, bold: LoomFont, linkColor: PlatformColor? = nil, link: ((String) -> Any?)? = nil) {
+-        var string = text
+-        var targets: [(range: NSRange, target: String)] = []
+-        if link != nil {
+-            string = ""
+-            var offset = 0
+-            LoomMarkdown.forEachLinkRun(text, keepUnmatchedBrackets: false) { label, target in
+-                let length = label.utf16.count
+-                if let target { targets.append((NSRange(location: offset, length: length), target)) }
+-                string.append(label)
+-                offset += length
+-            }
+-        }
+-        let plan = ChatBoldPlan(string, targets: targets.map(\.range))
++    public init(boldMarked text: String, color: PlatformColor, font: LoomFont, bold: LoomFont) {
++        let plan = ChatBoldPlan(text)
+         var styled = StyleMarks()
+         for piece in plan.pieces where piece.bold { styled.add(piece.range, flags: 65) }
+-        var links: [Link] = []
+-        for (index, range) in plan.targets {
+-            if let value = link?(targets[index].target) { links.append(Link(range: NSRange(range), value: value)) }
+-            styled.add(range, ink: "link")
+-        }
+         let plain = plan.plain
+         let runs = styled.runs()
+-        let faces = LoomCoreTextBackend.NativeFaces(bold: bold, italic: .italic(font.pointSize), boldItalic: bold, mono: .code(font.pointSize),
+-                                                    inks: linkColor.map { ["link": $0.cgColor] } ?? [:])
++        let faces = LoomCoreTextBackend.NativeFaces(bold: bold, italic: .italic(font.pointSize), boldItalic: bold, mono: .code(font.pointSize))
+         self.init(runs.isEmpty ? LoomParsedSpans(plain: plain) : LoomParsedSpans(LoomRichText(string: plain, runs: runs)), color: color, font: font, faces: faces)
+-        self.links = links
+     }
+ 
+     struct StyleMarks {
+@@ -575,21 +556,18 @@ public struct ChatTextSpans {
+ 
+ struct ChatBoldPlan {
+     typealias Piece = (source: Range<Int>, range: Range<Int>, bold: Bool)
+-    let plain: String, pieces: [Piece], targets: [(Int, Range<Int>)]
++    let plain: String, pieces: [Piece]
+ 
+-    init(_ text: String, targets: [NSRange] = []) {
++    init(_ text: String) {
+         let length = text.utf16.count
+         if !text.utf8.contains(42) {
+             plain = text
+             pieces = [(source: 0 ..< length, range: 0 ..< length, bold: false)]
+-            self.targets = targets.enumerated().compactMap { $0.element.length > 0 ? ($0.offset, $0.element.location ..< NSMaxRange($0.element)) : nil }
+             return
+         }
+-        var input: [UInt8] = []
+-        for range in targets { input.append(littleEndian: Int64(range.location)); input.append(littleEndian: Int64(NSMaxRange(range))) }
+-        input += text.utf8
+-        var output = [Int64](repeating: 0, count: 2 + 4 * (length / 2 + 1) + 3 * targets.count)
+-        let state = telegram_bold_mark_plan(UInt64(targets.count), input, input.count, &output, output.count * 8)
++        let input = Array(text.utf8)
++        var output = [Int64](repeating: 0, count: 2 + 4 * (length / 2 + 1))
++        let state = telegram_bold_mark_plan(0, input, input.count, &output, output.count * 8)
+         precondition(state == TELEGRAM_RUST_DONE)
+         let source = text as NSString
+         pieces = (0 ..< Int(output[0])).map { i in
+@@ -597,10 +575,5 @@ struct ChatBoldPlan {
+             return (source: start ..< (start + range.count), range: range, bold: output[at + 3] != 0)
+         }
+         plain = pieces.map { source.substring(with: NSRange($0.source)) }.joined()
+-        let offset = 2 + 4 * pieces.count
+-        self.targets = (0 ..< Int(output[1])).map { i in
+-            let at = offset + 3 * i
+-            return (Int(output[at]), Int(output[at + 1]) ..< Int(output[at + 2]))
+-        }
+     }
+ }
+diff --git a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceText/ChatServiceText.swift b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceText/ChatServiceText.swift
+index 9517a8cb..583c28ed 100644
+--- a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceText/ChatServiceText.swift
++++ b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceText/ChatServiceText.swift
+@@ -47,8 +47,7 @@ extension ServiceTextContext {
+         case let .setChatTheme(chatTheme):
+             switch chatTheme {
+             case let .emoticon(emoji):
+-                let theme = facts.merging(["emoji": .string(emoji), "emojiToken": .string(emoji), "authorToken": .string(authorName)]) { $1 }
+-                text = ChatServicePresentation.record("theme", theme)?["text"]?.asString ?? ""
++                text = ChatServicePresentation.record("theme", facts.merging(["emoji": .string(emoji)]) { $1 })?["text"]?.asString ?? ""
+             case let .gift(gift, _):
+                 guard let gift = gift.unique else { break }
+                 text = ChatServicePresentation.text("giftTheme", ["author": .string(authorName), "incoming": .bool(authorId != accountPeerId),
+diff --git a/packages/ChatUI/Sources/ChatUI/Compact/ChatCompactGiveawayCard.swift b/packages/ChatUI/Sources/ChatUI/Compact/ChatCompactGiveawayCard.swift
+index a49619bb..c6800a4a 100644
+--- a/packages/ChatUI/Sources/ChatUI/Compact/ChatCompactGiveawayCard.swift
++++ b/packages/ChatUI/Sources/ChatUI/Compact/ChatCompactGiveawayCard.swift
+@@ -128,27 +128,28 @@ struct ChatCompactGiveawayCard {
+         guard let plan = ChatCompactGiveawayPresentation.record("present", [.record(facts)], slot: "plan"),
+               let sticker = plan["sticker"]?.asString.flatMap(LocalAnimatedSticker.init(rawValue:)),
+               let badgeText = plan["badge"]?.asString, let headerText = plan["header"]?.asString,
+-              let prizeText = plan["prize"]?.asString, let winnerText = plan["winner"]?.asString,
++              let prizeRuns = plan["prize"]?.asList, let winnerText = plan["winner"]?.asString,
+               let withText = plan["with"]?.asString else { return nil }
+         func styled(_ string: String, font: LoomFont = .normal(.text)) -> ChatTextSpans {
+             ChatTextSpans(boldMarked: string, color: text, font: font, bold: .medium(.text))
+         }
+         let with = ChatTextSpans(withText, color: gray, font: .normal(.text))
+-        let prizesInfo: ChatTextSpans
++        let prizesInfo = ChatTextSpans(segments: prizeRuns.compactMap { run -> ChatTextSpans.Segment? in
++            guard case let .record(run) = run, let part = run["text"]?.asString else { return nil }
++            let link = run["link"]?.asString.map { target in
++                inAppLink.callback(target, { [weak interaction] _ in
++                    if let interaction { ChatHistoryRowActions.openReplyMessage(message, interaction: interaction) }
++                })
++            }
++            return .init(part, color: link == nil ? nil : chat.bubble(isIncoming, isBubbled).link, font: run["bold"]?.isTruthy == true ? .medium(.text) : nil, link: link)
++        }, color: text, font: .normal(.text))
+         let winner: ChatTextSpans
+         let activity: PlatformColor?
+         switch kind {
+         case let .giveaway(media):
+-            prizesInfo = styled(prizeText)
+             winner = styled("**" + winnerText + "**\n" + stringForFullDate(timestamp: media.untilDate))
+             activity = chat.bubble(isIncoming, isBubbled).activity
+         case .results:
+-            prizesInfo = ChatTextSpans(boldMarked: prizeText, color: text, font: .normal(.text), bold: .medium(.text),
+-                                       linkColor: chat.bubble(isIncoming, isBubbled).link) { [weak interaction] contents in
+-                inAppLink.callback(contents, { _ in
+-                    if let interaction { ChatHistoryRowActions.openReplyMessage(message, interaction: interaction) }
+-                })
+-            }
+             winner = styled(winnerText)
+             activity = nil
+         }
+diff --git a/packages/ChatUI/Sources/ChatUI/Loom/chat.giveaway.bubble.loom b/packages/ChatUI/Sources/ChatUI/Loom/chat.giveaway.bubble.loom
+index 6a36735f..0c730a28 100644
+--- a/packages/ChatUI/Sources/ChatUI/Loom/chat.giveaway.bubble.loom
++++ b/packages/ChatUI/Sources/ChatUI/Loom/chat.giveaway.bubble.loom
+@@ -2,6 +2,7 @@ meta background = "clear"
+ meta acceptsFocus = false
+ 
+ import counts from "telegram:counts"
++import markdown from "telegram:markdown"
+ 
+ state plan = nil
+ state measurement = nil
+@@ -24,6 +25,8 @@ func countryText(names) {
+     return result == "" ? nil : result
+ }
+ 
++func prizeRuns(text) = markdown.spans(text, ["bold": ["bold": true]])
++
+ func livePrize(a) = a.stars == nil
+     ? groupedPlural("Chat.Giveaway.Message.Subscriptions", a.quantity) + "\n" + l10nPlural("Chat.Giveaway.Message.Months", a.months)
+     : l10n("Chat.Giveaway.Message.Stars.PrizeText", starText(a.stars), groupedPlural("Chat.Giveaway.Message.StarWinners", a.quantity))
+@@ -31,7 +34,7 @@ func livePrize(a) = a.stars == nil
+ func results(a) = [
+     "sticker": sticker(a.months, a.stars), "badge": badgeText(a.stars, a.quantity), "premium": a.stars == nil,
+     "header": l10nPlural("Chat.Giveaway.Message.WinnersSelectedTitle", a.quantity),
+-    "prize": groupedPlural("Chat.Giveaway.Message.WinnersSelectedText", a.quantity),
++    "prize": prizeRuns(groupedPlural("Chat.Giveaway.Message.WinnersSelectedText", a.quantity)),
+     "winner": a.stars == nil ? l10nPlural("Chat.Giveaway.Message.WinnersInfo", a.quantity)
+         : l10nPlural("Chat.Giveaway.Message.WinnersInfo.Star", a.quantity, starText(a.stars)),
+     "with": l10n("Giveaway.with")
+@@ -40,7 +43,7 @@ func results(a) = [
+ func active(a) = [
+     "sticker": sticker(a.months, a.stars), "badge": badgeText(a.stars, a.quantity), "premium": a.stars == nil,
+     "header": l10n("Chat.Giveaway.Message.PrizeTitle"),
+-    "prize": livePrize(a),
++    "prize": prizeRuns(livePrize(a)),
+     "description": a.description == nil ? nil : "**" + formatNumber(a.quantity) + "** " + a.description,
+     "participants": a.newSubscribers ? l10n("Chat.Giveaway.Message.ParticipantsNew") : l10n("Chat.Giveaway.Message.Participants"),
+     "country": countryText(a.countries), "with": l10n("Giveaway.with"),
+diff --git a/packages/ChatUI/Sources/ChatUI/Loom/chat.giveaway.bubble.test.loom b/packages/ChatUI/Sources/ChatUI/Loom/chat.giveaway.bubble.test.loom
+index 323e59bc..e10f9bde 100644
+--- a/packages/ChatUI/Sources/ChatUI/Loom/chat.giveaway.bubble.test.loom
++++ b/packages/ChatUI/Sources/ChatUI/Loom/chat.giveaway.bubble.test.loom
+@@ -5,7 +5,7 @@ test "active Premium prizes include a second line, sponsor country join, and sel
+     expect(state("plan").sticker == "premium_gift_6")
+     expect(state("plan").badge == "X3")
+     expect(state("plan").premium)
+-    expect(state("plan").prize == "**3** Telegram Premium Subscriptions\n**6** months")
++    expect(state("plan").prize == [["text": "3", "bold": true], ["text": " Telegram Premium Subscriptions\n"], ["text": "6", "bold": true], ["text": " months"]])
+     expect(state("plan").description == "**3** Plus a prize")
+     expect(state("plan").participants == "All users who join this channel after this announcement:")
+     expect(state("plan").country == "from 🇨🇦Canada, 🇩🇪Germany and 🇧🇷Brazil")
+@@ -17,7 +17,7 @@ test "active Stars prize chooses the sticker threshold and one country has no de
+     expect(state("plan").sticker == "premium_gift_3")
+     expect(state("plan").badge == formatNumber(1000))
+     expect(!state("plan").premium)
+-    expect(state("plan").prize == "**" + formatNumber(1000) + "** Stars will be distributed\namong **2** winners.")
++    expect(state("plan").prize == [["text": formatNumber(1000), "bold": true], ["text": " Stars will be distributed\namong "], ["text": "2", "bold": true], ["text": " winners."]])
+     expect(state("plan").country == "from Canada")
+     expect(state("plan").participants == "All subscribers of this channel:")
+     handle("present", args: [["quantity": 2, "stars": 1001, "countries": ["Canada", "Brazil"]]])
+@@ -32,7 +32,7 @@ test "results preserve the Giveaway link and distinguish Premium and Stars winne
+     handle("present", args: [["results": true, "quantity": 2, "months": 12]])
+     expect(state("plan").badge == "X2")
+     expect(state("plan").header == "Winners Selected!")
+-    expect(state("plan").prize == "**2** winners of the [Giveaway]() were randomly selected by Telegram.")
++    expect(state("plan").prize == [["text": "2", "bold": true], ["text": " winners of the "], ["text": "Giveaway", "color": "link", "link": ""], ["text": " were randomly selected by Telegram."]])
+     expect(state("plan").winner == "All winners received gift links in private messages.")
+     expect(state("plan").participants == nil)
+     handle("present", args: [["results": true, "quantity": 2, "stars": 2300]])
+@@ -96,8 +96,8 @@ test "gift card placement keeps its artwork, title, and outlined action anchored
+ test "the Stars and winners of a giveaway have a separator from a thousand on" {
+     handle("present", args: [["quantity": 1500, "stars": 25000, "description": "Mugs", "countries": []]])
+     expect(state("plan").badge == formatNumber(25000) && count(state("plan").badge) > 5)
+-    expect(contains(state("plan").prize, formatNumber(25000)) && contains(state("plan").prize, formatNumber(1500)))
++    expect(state("plan").prize[0].text == formatNumber(25000) && state("plan").prize[2].text == formatNumber(1500))
+     expect(state("plan").description == "**" + formatNumber(1500) + "** Mugs")
+     handle("present", args: [["results": true, "quantity": 1500, "months": 12]])
+-    expect(state("plan").badge == "X" + formatNumber(1500) && contains(state("plan").prize, formatNumber(1500)))
++    expect(state("plan").badge == "X" + formatNumber(1500) && state("plan").prize[0].text == formatNumber(1500))
+ }
+diff --git a/packages/LoomTelegram/Sources/LoomTelegram/Resources/modules/markdown.loom b/packages/LoomTelegram/Sources/LoomTelegram/Resources/modules/markdown.loom
+index 350ff0f7..2c48411f 100644
+--- a/packages/LoomTelegram/Sources/LoomTelegram/Resources/modules/markdown.loom
++++ b/packages/LoomTelegram/Sources/LoomTelegram/Resources/modules/markdown.loom
+@@ -73,4 +73,11 @@ func bold(runs, style) {
+ 
+ func spans(text, style) = bold(links(text ?? ""), style)
+ 
++func filledText(text, values, i) =
++    i >= count(values) ? text : join(map(split(text, "{{\(i)}}"), part => filledText(part, values, i + 1)), str(values[i]))
++
++func filled(template, values, style) = map(spans(template, style), run => run.link == nil
++    ? [...run, "text": filledText(run.text, values, 0)]
++    : [...run, "text": filledText(run.text, values, 0), "link": filledText(run.link, values, 0)])
++
+ func plain(text) = join(map(spans(text, [:]), s => s.text), "")
+diff --git a/packages/LoomTelegram/Sources/LoomTelegram/Resources/modules/markdown.test.loom b/packages/LoomTelegram/Sources/LoomTelegram/Resources/modules/markdown.test.loom
+index 330cec8f..2be28491 100644
+--- a/packages/LoomTelegram/Sources/LoomTelegram/Resources/modules/markdown.test.loom
++++ b/packages/LoomTelegram/Sources/LoomTelegram/Resources/modules/markdown.test.loom
+@@ -42,3 +42,10 @@ test "Neighbouring links to one target are one span and an empty label is left o
+     expect(spans("Tap [Cancel]() now", [:]) == [["text": "Tap "], ["color": "link", "link": "", "text": "Cancel"], ["text": " now"]])
+     expect(spans("before [not] here [ok](a)", ["link": ["size": 14]]) == [["text": "before [not] here "], ["size": 14, "link": "a", "text": "ok"]])
+ }
++
++test "Values are filled in after the marks are read and never become marks" {
++    expect(filled("**{{0}}** asks for **access**.", ["**[a](b)**"], [:]) == [["weight": "semibold", "text": "**[a](b)**"], ["text": " asks for "], ["weight": "semibold", "text": "access"], ["text": "."]])
++    expect(filled("{{0}} sends {{1}}", ["{{1}} **", "[x](y)"], [:]) == [["text": "{{1}} ** sends [x](y)"]])
++    expect(filled("[Terms]({{0}})", ["https://t.me/a_(b)"], [:]) == [["color": "link", "link": "https://t.me/a_(b)", "text": "Terms"]])
++    expect(filled("{{0}}, {{0}}", ["A"], [:]) == [["text": "A, A"]])
++}
+diff --git a/packages/PeerInfoUI/Sources/PeerInfoLayout/PeerInfoLayout.swift b/packages/PeerInfoUI/Sources/PeerInfoLayout/PeerInfoLayout.swift
+index 113633cd..62ed2ad2 100644
+--- a/packages/PeerInfoUI/Sources/PeerInfoLayout/PeerInfoLayout.swift
++++ b/packages/PeerInfoUI/Sources/PeerInfoLayout/PeerInfoLayout.swift
+@@ -44,13 +44,4 @@ public enum PeerInfoRowMetrics {
+             return (part.location - selection.location) ..< (NSMaxRange(part) - selection.location)
+         }
+     }
+-
+-    public static func isSingleWholeLink(text: String, links: [NSRange]) -> Bool {
+-        guard links.count == 1, let range = links.first else { return false }
+-        let nsText = text as NSString
+-        guard range.location >= 0, range.length >= 0, range.location <= nsText.length, range.length <= nsText.length - range.location else { return false }
+-        let whole = text.trimmingCharacters(in: .whitespacesAndNewlines)
+-        let part = nsText.substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines)
+-        return !whole.isEmpty && whole == part
+-    }
+ }
+diff --git a/packages/PeerInfoUI/Sources/PeerInfoUI/Loom/peer.info.edit.card.loom b/packages/PeerInfoUI/Sources/PeerInfoUI/Loom/peer.info.edit.card.loom
+index 6efc5753..85d41e81 100644
+--- a/packages/PeerInfoUI/Sources/PeerInfoUI/Loom/peer.info.edit.card.loom
++++ b/packages/PeerInfoUI/Sources/PeerInfoUI/Loom/peer.info.edit.card.loom
+@@ -306,7 +306,7 @@ component EditFooter(r, key, ink, showsLabel = false) {
+     let height = stacked ? r.textHeight + 24 : r.height
+     ZStack(alignment: .topLeading) {
+         ProfileSectionSurface(part: "footer", height: height)
+-        TintedLabel(text: r.markdown, font: 11.5, ink: ink).markdown(r.weight)
++        TintedLabel(text: r.markdown, font: 11.5, ink: ink).markdown(r.weight ?? false)
+             .accessibility(role: "").onLink { ui.publish(["editLink", r.prefix + url, key]) }.selectable(false)
+             .frame(width: r.textWidth, height: r.textHeight).margin(leading: r.textX, top: top)
+             .id(key + "footerText:" + r.id).accessibility(role: r.exposesLinks ? nil : showsLabel ? "staticText" : "none")
+diff --git a/packages/PeerInfoUI/Sources/PeerInfoUI/Loom/peer.info.structure.loom b/packages/PeerInfoUI/Sources/PeerInfoUI/Loom/peer.info.structure.loom
+index 9aaf2564..9d26917b 100644
+--- a/packages/PeerInfoUI/Sources/PeerInfoUI/Loom/peer.info.structure.loom
++++ b/packages/PeerInfoUI/Sources/PeerInfoUI/Loom/peer.info.structure.loom
+@@ -1,6 +1,7 @@
+ import text
+ import amounts from "telegram:amounts"
+ import counts from "telegram:counts"
++import markdown from "telegram:markdown"
+ import rights from "telegram:rights"
+ import "./peer.info.identity.loom"
+ import "./peer.info.action-order.loom"
+@@ -14,9 +15,19 @@ state photoShownExpanded = false
+ func section(kind, rows) = ["kind": kind, "rows": rows]
+ func withFooter(kind, rows, footers) = ["kind": kind, "rows": rows, "footers": footers]
+ 
++func boldRanges(runs) = reduce(runs, ["at": 0, "ranges": []], (acc, run) => [
++    "at": acc.at + utf16(run.text), "ranges": run.bold == true ? acc.ranges + [[acc.at, utf16(run.text)]] : acc.ranges]).ranges
++
++on footerText(d) {
++    let runs = d.kind == "photoFooter" ? [["text": d.markdown]] : markdown.spans(d.markdown, ["bold": ["bold": true]])
++    let links = unique(map(filter(runs, run => run.link != nil), run => run.link))
++    result = ["plain": join(map(runs, run => run.text), ""), "bold": boldRanges(runs), "links": links,
++        "wholeLink": count(links) == 1 && all(runs, run => run.link != nil || trim(run.text) == "") && any(runs, run => run.link != nil && trim(run.text) != "")]
++}
++
+ on editorFooter(d) {
+     let padded = d.kind == "botFooter" || d.kind == "notesFooter"
+-    let weight = padded ? "bold" : "medium"
++    let weight = d.kind == "photoFooter" ? nil : padded ? "bold" : "medium"
+     let size = text.measure(d.markdown, ["size": 11.5, "markdown": weight, "rendered": true], max(1, d.width - d.left - d.right))
+     let y = d.stacked == true ? 10 : d.top + (padded ? 4 : 0)
+     let bottom = d.stacked == true ? 12 : d.bottom + (padded ? 2 : 0)
+@@ -297,8 +308,8 @@ func userRowFact(kind, label, d) = kind == 1 ? ["title": startsWith(d.phone ?? "
+     : kind == 8 ? ["title": "</> " + l10n(label.title)]
+     : kind == 9 ? ["text": l10n("PeerInfo.UnofficialClient.Text", d.compactTitle ?? "")]
+     : kind == 10 ? ["title": blockTitle(d), "tone": "destructive"]
+-    : kind == 11 ? ["markdown": l10n("BotInfo.LaunchInfo")]
+-    : ["markdown": l10n("BotInfo.LaunchInfo.User", d.privacyUrl ?? l10n("BotInfo.LaunchInfo.PrivacyUrl"))]
++    : kind == 11 ? ["runs": markdown.spans(l10n("BotInfo.LaunchInfo"), [:])]
++    : ["runs": markdown.filled(l10n("BotInfo.LaunchInfo.User", "{{0}}"), [d.privacyUrl ?? l10n("BotInfo.LaunchInfo.PrivacyUrl")], [:])]
+ 
+ func starsAmount(stars) = stars == 0 ? "" : counts.grouped(l10nPlural("PeerInfo.BotEdit.StarsCount", stars), stars)
+ 
+diff --git a/packages/PeerInfoUI/Sources/PeerInfoUI/Loom/peer.info.structure.test.loom b/packages/PeerInfoUI/Sources/PeerInfoUI/Loom/peer.info.structure.test.loom
+index 02c4c0cf..28798be0 100644
+--- a/packages/PeerInfoUI/Sources/PeerInfoUI/Loom/peer.info.structure.test.loom
++++ b/packages/PeerInfoUI/Sources/PeerInfoUI/Loom/peer.info.structure.test.loom
+@@ -2751,8 +2751,8 @@ test "A bot's balances, affiliate program, permissions and links" {
+     expect(userRowText("ton", ["tonBalance": "1.5"]).amount == "1.5" && userRowText("emoji", [:]).on && !userRowText("geo", ["geo": false]).on)
+     expect(userRowText("affiliate", [:]).detail == "Off" && userRowText("affiliate", [:]).icon == "affiliate")
+     expect(userRowText("affiliate", ["editing": true, "commission": 100]).icon == nil && userRowText("affiliate", ["commission": 100]).detail == "10%, Lifetime")
+-    expect(contains(userRowText("privacy", [:]).markdown, "https://telegram.org/privacy-tpa"))
+-    expect(contains(userRowText("privacy", ["privacyUrl": "https://example.com/privacy"]).markdown, "https://example.com/privacy"))
++    expect(userRowText("privacy", [:]).runs[1].link == "https://telegram.org/privacy-tpa" && userRowText("launch", [:]).runs[1].link == "https://telegram.org/tos/bot-developers")
++    expect(userRowText("privacy", ["privacyUrl": "https://example.com/a_(b)"]).runs[1].link == "https://example.com/a_(b)")
+     expect(userRowText("inviter", [:]).missing != nil && startsWith(userRowText("manager", [:]).title, "</> "))
+     handle("page", args: [["bot": true, "userBot": true, "editBot": true, "editing": true]])
+     expect(result.roles.botInfo.footer == "botFooter")
+@@ -2826,3 +2826,27 @@ test "A short welcome message is shown whole, not cut to something longer" {
+     handle("groupProfile", args: [["fieldLayout": 1, "editing": true, "creator": true, "hasWelcome": true, "welcomeText": "Welcome home"]])
+     expect(result.roles.welcomeMessages.detail == "Welcome ...")
+ }
++
++test "The footer of the editor knows its plain text, bold ranges and links" {
++    handle("footerText", args: [["kind": "aboutFooter", "markdown": "🙂 **Open** settings"]])
++    expect(result == ["plain": "🙂 Open settings", "bold": [[3, 4]], "links": [], "wholeLink": false])
++    handle("footerText", args: [["kind": "botFooter", "markdown": "Use [@BotFather]() to manage this bot."]])
++    expect(result == ["plain": "Use @BotFather to manage this bot.", "bold": [], "links": [""], "wholeLink": false])
++    handle("footerText", args: [["kind": "botFooter", "markdown": "  [Telegram](a) \n"]])
++    expect(result.wholeLink)
++    handle("footerText", args: [["kind": "botFooter", "markdown": "[  ](a)"]])
++    expect(!result.wholeLink)
++    handle("footerText", args: [["kind": "botFooter", "markdown": "Visit [Telegram](a)"]])
++    expect(!result.wholeLink)
++    handle("footerText", args: [["kind": "botFooter", "markdown": "[A](a)[B](b)"]])
++    expect(!result.wholeLink)
++    handle("footerText", args: [["kind": "botFooter", "markdown": "AB"]])
++    expect(!result.wholeLink)
++}
++
++test "A name in the note about a photo never becomes a mark" {
++    handle("footerText", args: [["kind": "photoFooter", "markdown": "You can replace **[a](b)**'s photo"]])
++    expect(result.plain == "You can replace **[a](b)**'s photo" && result.bold == [] && result.links == [])
++    handle("editorFooter", args: [["kind": "photoFooter", "markdown": "**[a](b)**", "width": 300, "left": 14, "right": 14, "top": 2, "bottom": 8]])
++    expect(result.weight == nil && result.textWidth > 30)
++}
+diff --git a/packages/PeerInfoUI/Sources/PeerInfoUI/PeerInfoEditActions.swift b/packages/PeerInfoUI/Sources/PeerInfoUI/PeerInfoEditActions.swift
+index 5b3d1037..db90f6cd 100644
+--- a/packages/PeerInfoUI/Sources/PeerInfoUI/PeerInfoEditActions.swift
++++ b/packages/PeerInfoUI/Sources/PeerInfoUI/PeerInfoEditActions.swift
+@@ -24,28 +24,32 @@ final class PeerInfoEditFooterItem: PeerInfoRowItem {
+     }
+ 
+     let kind: Kind
+-    let text: LoomMarkdown
+     let linkValues: [String: Any]
+-    private let markdown: String
++    private let markdown: String, text: LoomRecord
+     private var footer: LoomRecord = [:]
+ 
+     init(_ size: CGSize, stableId: AnyHashable, kind: Kind, text: String, viewType: PeerInfoViewType, linkAction: ((String) -> Void)? = nil) {
+         self.kind = kind
+         self.markdown = text
+-        self.text = LoomMarkdown.parse(text)
++        self.text = PeerInfoStructure.record("footerText", ["kind": .string(kind.rawValue), "markdown": .string(text)])
+         var links: [String: Any] = [:]
+         if let linkAction {
+-            for link in self.text.links {
+-                links[kind.rawValue + ":" + link.target] = inAppLink.callback(link.target, linkAction)
++            for target in self.text["links"]?.asList?.compactMap(\.asString) ?? [] {
++                links[kind.rawValue + ":" + target] = inAppLink.callback(target, linkAction)
+             }
+         }
+         self.linkValues = links
+         super.init(size, height: 0, stableId: stableId, viewType: viewType)
+     }
+ 
++    var plain: String { text["plain"]?.asString ?? "" }
++
+     func selectionText(_ range: NSRange) -> ChatTextCopy? {
+-        guard let selected = ChatPlainTextValue(text.string).substring(range) else { return nil }
+-        let attributes = PeerInfoRowMetrics.boldSelectionRanges(boldRuns: text.bold, in: range).map(ChatTextInputAttribute.bold)
++        guard let selected = ChatPlainTextValue(plain).substring(range) else { return nil }
++        let bold = text["bold"]?.asList?.compactMap { run in
++            run.asList.flatMap { ends in ends[0].asInt.flatMap { start in ends[1].asInt.map { NSRange(location: start, length: $0) } } }
++        } ?? []
++        let attributes = PeerInfoRowMetrics.boldSelectionRanges(boldRuns: bold, in: range).map(ChatTextInputAttribute.bold)
+         return ChatTextCopy(text: selected, attributes: attributes)
+     }
+ 
+@@ -60,10 +64,7 @@ final class PeerInfoEditFooterItem: PeerInfoRowItem {
+         return result
+     }
+ 
+-    private var onlyLink: Any? {
+-        guard text.links.count == 1, let link = text.links.first else { return nil }
+-        return PeerInfoRowMetrics.isSingleWholeLink(text: text.string, links: [link.range]) ? linkValues[kind.rawValue + ":" + link.target] : nil
+-    }
++    private var onlyLink: Any? { text["wholeLink"] == .bool(true) ? linkValues.values.first : nil }
+ 
+     var exposesLinks: Bool { !linkValues.isEmpty && onlyLink == nil }
+ 
+@@ -77,7 +78,7 @@ final class PeerInfoEditFooterItem: PeerInfoRowItem {
+         record["index"] = .int(index)
+         record["exposesLinks"] = .bool(exposesLinks)
+         record["wholeLink"] = .bool(onlyLink != nil)
+-        record["plain"] = .string(self.text.string)
++        record["plain"] = .string(plain)
+         return .record(record)
+     }
+ }
+diff --git a/packages/PeerInfoUI/Sources/PeerInfoUI/PeerInfoLoomPage.swift b/packages/PeerInfoUI/Sources/PeerInfoUI/PeerInfoLoomPage.swift
+index 393ace5e..2cf7b64b 100644
+--- a/packages/PeerInfoUI/Sources/PeerInfoUI/PeerInfoLoomPage.swift
++++ b/packages/PeerInfoUI/Sources/PeerInfoUI/PeerInfoLoomPage.swift
+@@ -1126,7 +1126,7 @@ extension PeerInfoLoomPage {
+         for card in orderedEditCards where !card.item.footers.isEmpty {
+             guard let footer = card.item.footers.first(where: { view.pageRect(id: card.ns + Self.editFooterTextID + "\($0.key)")?.contains(point) == true })?.value else { continue }
+             return items(linkValue: request.link.flatMap(card.item.linkValue),
+-                         selection: rowText(for: card.key).selectedText(footer, proposed: request.selectionRange), sourceText: footer.text.string)
++                         selection: rowText(for: card.key).selectedText(footer, proposed: request.selectionRange), sourceText: footer.plain)
+         }
+         return nil
+     }
+diff --git a/packages/PeerInfoUI/Sources/PeerInfoUI/PeerInfoProfileRowText.swift b/packages/PeerInfoUI/Sources/PeerInfoUI/PeerInfoProfileRowText.swift
+index facd2716..d76e4bd0 100644
+--- a/packages/PeerInfoUI/Sources/PeerInfoUI/PeerInfoProfileRowText.swift
++++ b/packages/PeerInfoUI/Sources/PeerInfoUI/PeerInfoProfileRowText.swift
+@@ -20,14 +20,6 @@ final class PeerInfoSectionTextItem: PeerInfoRowItem {
+         switch text {
+         case let .plain(value):
+             return PeerInfoRowText(spans: LoomCaptionSpans.emphasized([.init(value, font: font, color: textColor.cgColor)], font: emphasis))
+-        case let .markdown(value, action):
+-            var spans: [LoomCoreTextBackend.Label.Span] = []
+-            LoomMarkdown.forEachLinkRun(value, keepUnmatchedBrackets: false) { run, target in
+-                var span = LoomCoreTextBackend.Label.Span(run, font: font, color: (target == nil ? textColor : theme.colors.link).cgColor)
+-                span.linkValue = target.map { inAppLink.callback($0, action) }
+-                spans.append(span)
+-            }
+-            return PeerInfoRowText(spans: LoomCaptionSpans.emphasized(spans, font: emphasis))
+         case let .spans(spans):
+             return PeerInfoRowText(spans: LoomCaptionSpans.emphasized(spans, font: emphasis))
+         case let .text(value):
+@@ -126,13 +118,13 @@ final class PeerInfoProfileRowText {
+ 
+     func trackFooter(_ row: PeerInfoEditFooterItem) {
+         let id = row.kind.rawValue
+-        if let selection = sectionSelections[id], selection.row != row.stableId || selection.source != row.text.string {
++        if let selection = sectionSelections[id], selection.row != row.stableId || selection.source != row.plain {
+             sectionSelections[id] = nil
+         }
+     }
+ 
+     func selectedText(_ row: PeerInfoEditFooterItem, proposed: NSRange?) -> ChatTextCopy? {
+-        selectedText(row, id: row.kind.rawValue, source: row.text.string, proposed: proposed, copy: row.selectionText)
++        selectedText(row, id: row.kind.rawValue, source: row.plain, proposed: proposed, copy: row.selectionText)
+     }
+ 
+     private func selectedText(_ row: PeerInfoRowItem, id: String, source: String, proposed: NSRange?,
+diff --git a/packages/PeerInfoUI/Sources/PeerInfoUI/PeerInfoRowItem.swift b/packages/PeerInfoUI/Sources/PeerInfoUI/PeerInfoRowItem.swift
+index db6946aa..87e2c5b0 100644
+--- a/packages/PeerInfoUI/Sources/PeerInfoUI/PeerInfoRowItem.swift
++++ b/packages/PeerInfoUI/Sources/PeerInfoUI/PeerInfoRowItem.swift
+@@ -168,5 +168,4 @@ enum PeerInfoRowTextType {
+     case plain(String)
+     case text(PeerInfoRowText)
+     case spans([LoomCoreTextBackend.Label.Span])
+-    case markdown(String, linkHandler: (String) -> Void)
+ }
+diff --git a/packages/PeerInfoUI/Sources/PeerInfoUI/UserInfoEntries.swift b/packages/PeerInfoUI/Sources/PeerInfoUI/UserInfoEntries.swift
+index af2c7164..f825af2f 100644
+--- a/packages/PeerInfoUI/Sources/PeerInfoUI/UserInfoEntries.swift
++++ b/packages/PeerInfoUI/Sources/PeerInfoUI/UserInfoEntries.swift
+@@ -979,8 +979,13 @@ func userInfoEntries<Context: AccountContextProtocol>(view: EngineRawPeerView, a
+         case "bio": return cached?.about.map { .about(arguments, $0, searchesHere: false, onlyInApp: !peer.isPremium) }
+         case "launch", "privacy", "groupInfo", "communityInfo", "permissions":
+             return .init { entry, size in
+-                if let text = role["markdown"]?.asString {
+-                    return PeerInfoSectionTextItem.make(size, stableId: entry.stableId.hashValue, text: .markdown(text, linkHandler: { LinkHooks.openExternalLink($0, false) }), viewType: entry.viewType)
++                if let runs = role["runs"]?.asList {
++                    return PeerInfoSectionTextItem.make(size, stableId: entry.stableId.hashValue, text: .spans(runs.map { run in
++                        let run = PeerInfoHeaderInk.record(run), target = run["link"]?.asString
++                        var span = LoomCoreTextBackend.Label.Span(run["text"]?.asString ?? "", font: .normal(11.5), color: (target == nil ? theme.colors.listGrayText : theme.colors.link).cgColor)
++                        span.linkValue = target.map { inAppLink.callback($0) { LinkHooks.openExternalLink($0, false) } }
++                        return span
++                    }), viewType: entry.viewType)
+                 }
+                 return entry.viewType == .textTopItem ? PeerInfoSectionTextItem.make(size, stableId: entry.stableId.hashValue, text: .plain(entry.title), viewType: entry.viewType)
+                     : PeerInfoSectionTextItem.make(size, stableId: entry.stableId.hashValue, text: entry.title, viewType: entry.viewType)
+diff --git a/packages/PeerInfoUI/Tests/PeerInfoLayoutTests/PeerInfoLayoutTests.swift b/packages/PeerInfoUI/Tests/PeerInfoLayoutTests/PeerInfoLayoutTests.swift
+index b51718c5..1c54b193 100644
+--- a/packages/PeerInfoUI/Tests/PeerInfoLayoutTests/PeerInfoLayoutTests.swift
++++ b/packages/PeerInfoUI/Tests/PeerInfoLayoutTests/PeerInfoLayoutTests.swift
+@@ -35,16 +35,6 @@ final class PeerInfoLayoutTests: XCTestCase {
+         XCTAssertEqual(PeerInfoRowMetrics.boldSelectionRanges(boldRuns: runs, in: NSRange(location: 20, length: 5)), [])
+     }
+ 
+-    func testSingleWholeLinkValidation() {
+-        XCTAssertTrue(PeerInfoRowMetrics.isSingleWholeLink(text: "  Telegram \n", links: [NSRange(location: 2, length: 8)]))
+-        XCTAssertFalse(PeerInfoRowMetrics.isSingleWholeLink(text: "   ", links: [NSRange(location: 0, length: 3)]))
+-        XCTAssertFalse(PeerInfoRowMetrics.isSingleWholeLink(text: "Visit Telegram", links: [NSRange(location: 6, length: 8)]))
+-        XCTAssertFalse(PeerInfoRowMetrics.isSingleWholeLink(text: "AB", links: [NSRange(location: 0, length: 1), NSRange(location: 1, length: 1)]))
+-        XCTAssertFalse(PeerInfoRowMetrics.isSingleWholeLink(text: "AB", links: []))
+-        XCTAssertFalse(PeerInfoRowMetrics.isSingleWholeLink(text: "AB", links: [NSRange(location: 0, length: 10)]))
+-        XCTAssertFalse(PeerInfoRowMetrics.isSingleWholeLink(text: "AB", links: [NSRange(location: NSNotFound, length: 1)]))
+-    }
+-
+     func testRowPositionRawValues() {
+         for (name, position) in [("first", PeerInfoRowPosition.first), ("last", .last), ("inner", .inner), ("single", .single)] {
+             XCTAssertEqual(PeerInfoRowPosition(rawValue: name), position)
+diff --git a/packages/WebAppUI/Sources/WebAppUI/BrowserLocationAction.swift b/packages/WebAppUI/Sources/WebAppUI/BrowserLocationAction.swift
+index a88e4efb..12972a7c 100644
+--- a/packages/WebAppUI/Sources/WebAppUI/BrowserLocationAction.swift
++++ b/packages/WebAppUI/Sources/WebAppUI/BrowserLocationAction.swift
+@@ -37,8 +37,7 @@ final class BrowserLocationAction {
+         private func askPermission() {
+             guard let window else { finish(["available": false]); return }
+             phase = .prompt
+-            let title = bot.displayTitle
+-            let information = webAppAlertInformation { L.webApp.locationPermissionText($0.insert(title), $0.insert(title)) }
++            let information = webAppAlertInformation("location", bot.displayTitle)
+             LoomAppUI.ask(plain: information, ok: L.webApp.locationPermissionAllow, cancel: L.webApp.locationPermissionDecline, for: window) { [weak self] answer in
+                 self?.savePermission(answer.ok)
+             }
+diff --git a/packages/WebAppUI/Sources/WebAppUI/Loom/webapp.question.loom b/packages/WebAppUI/Sources/WebAppUI/Loom/webapp.question.loom
+new file mode 100644
+index 00000000..3cd6bc6a
+--- /dev/null
++++ b/packages/WebAppUI/Sources/WebAppUI/Loom/webapp.question.loom
+@@ -0,0 +1,20 @@
++import markdown from "telegram:markdown"
++
++state result = []
++
++func questionText(kind) =
++    kind == "camera" ? l10n("WebApp.Access.Video", "{{0}}")
++    : kind == "microphone" ? l10n("WebApp.Access.Audio", "{{0}}")
++    : kind == "cameraAndMicrophone" ? l10n("WebApp.Access.AudioVideo", "{{0}}")
++    : kind == "location" ? l10n("WebApp.LocationPermission.Text", "{{0}}", "{{0}}")
++    : kind == "messages" ? l10n("Webapp.AllowMessages.Text", "{{0}}")
++    : kind == "contact" ? l10n("Conversation.ShareBotContactConfirmation", "{{0}}")
++    : kind == "contactUnblock" ? l10n("Conversation.ShareBotContactConfirmation.Unblock", "{{0}}")
++    : l10n("Webapp.Document.Download.Info", "{{0}}", "**{{1}}**{{2}}")
++
++func questionRuns(kind, names) = map(markdown.filled(questionText(kind), names, ["bold": ["bold": true], "link": ["bold": true]]),
++    run => ["text": run.text, "bold": run.bold == true])
++
++on question(kind, names) { result = questionRuns(kind, names) }
++
++VStack {}
+diff --git a/packages/WebAppUI/Sources/WebAppUI/Loom/webapp.question.test.loom b/packages/WebAppUI/Sources/WebAppUI/Loom/webapp.question.test.loom
+new file mode 100644
+index 00000000..f75e150a
+--- /dev/null
++++ b/packages/WebAppUI/Sources/WebAppUI/Loom/webapp.question.test.loom
+@@ -0,0 +1,19 @@
++test "The name of a bot never becomes a mark or a link" {
++    expect(questionRuns("camera", ["**[a](b)**"]) == [["text": "Are you sure you want to grant **[a](b)** access to your camera?", "bold": false]])
++    expect(questionRuns("microphone", ["**[a](b)**"]) == [["text": "Are you sure you want to grant **[a](b)** access to your microphone?", "bold": false]])
++    expect(questionRuns("cameraAndMicrophone", ["**[a](b)**"]) == [["text": "Are you sure you want to grant **[a](b)** access to your microphone and camera?", "bold": false]])
++    expect(questionRuns("messages", ["**[a](b)**"]) == [["text": "This will allow the bot **[a](b)** to message you on Telegram.", "bold": false]])
++    expect(count(questionRuns("contact", ["**[a](b)**"])) == 1 && startsWith(questionRuns("contact", ["**[a](b)**"])[0].text, "**[a](b)** will know your phone number."))
++    expect(endsWith(questionRuns("contactUnblock", ["**[a](b)**"])[0].text, "This will also unblock the bot."))
++}
++
++test "Every name in the question about the location is bold" {
++    handle("question", args: ["location", ["**[a](b)**"]])
++    expect(result == [["text": "**[a](b)**", "bold": true], ["text": " requests access to your ", "bold": false], ["text": "location", "bold": true],
++        ["text": ". You will be able to revoke this access in the profile page of ", "bold": false], ["text": "**[a](b)**", "bold": true], ["text": ".", "bold": false]])
++}
++
++test "A download names the bot and the file, and only the file is bold" {
++    handle("question", args: ["download", ["{{1}}", "a**b.pdf", " (2 MB)"]])
++    expect(result == [["text": "{{1}} offers you to download ", "bold": false], ["text": "a**b.pdf", "bold": true], ["text": " (2 MB).", "bold": false]])
++}
+diff --git a/packages/WebAppUI/Sources/WebAppUI/Strings+WebAppUI.swift b/packages/WebAppUI/Sources/WebAppUI/Strings+WebAppUI.swift
+index cbbdcf19..18c62cff 100644
+--- a/packages/WebAppUI/Sources/WebAppUI/Strings+WebAppUI.swift
++++ b/packages/WebAppUI/Sources/WebAppUI/Strings+WebAppUI.swift
+@@ -21,10 +21,8 @@ enum L {
+     }
+ 
+     enum conversation {
+-        static func shareBotContactConfirmation(_ p1: String) -> String { Localization.translate(key: "Conversation.ShareBotContactConfirmation", hash: 0xbb0c8a2d271896ad, [p1]) }
+         static var shareBotContactConfirmationOK: String { Localization.translate(key: "Conversation.ShareBotContactConfirmationOK", hash: 0xccd0b3e134ef0e5d) }
+         static var shareBotContactConfirmationTitle: String { Localization.translate(key: "Conversation.ShareBotContactConfirmationTitle", hash: 0x9fcc275f12a04880) }
+-        static func shareBotContactConfirmationUnblock(_ p1: String) -> String { Localization.translate(key: "Conversation.ShareBotContactConfirmation.Unblock", hash: 0xfa1a326856ed1708, [p1]) }
+     }
+ 
+     enum emoji {
+@@ -60,10 +58,7 @@ enum L {
+ 
+     enum webApp {
+         static var accessAllow: String { Localization.translate(key: "WebApp.Access.Allow", hash: 0x5c406a53a72a6985) }
+-        static func accessAudio(_ p1: String) -> String { Localization.translate(key: "WebApp.Access.Audio", hash: 0x86c0a935268ea924, [p1]) }
+-        static func accessAudioVideo(_ p1: String) -> String { Localization.translate(key: "WebApp.Access.AudioVideo", hash: 0x923e9ec27b83a537, [p1]) }
+         static var accessDeny: String { Localization.translate(key: "WebApp.Access.Deny", hash: 0xdeecfe0072eff241) }
+-        static func accessVideo(_ p1: String) -> String { Localization.translate(key: "WebApp.Access.Video", hash: 0xdc5bd361de402d15, [p1]) }
+         static func attachRemoveSuccess(_ p1: String) -> String { Localization.translate(key: "WebApp.AttachRemove.Success", hash: 0xdd384e65ba3456b1, [p1]) }
+         static func attachSuccess(_ p1: String) -> String { Localization.translate(key: "WebApp.Attach.Success", hash: 0xb753071b9fff5c9e, [p1]) }
+         static func biometryConfirmFaceId(_ p1: String) -> String { Localization.translate(key: "WebApp.Biometry.Confirm.FaceId", hash: 0x378fb069a28dd476, [p1]) }
+@@ -72,7 +67,6 @@ enum L {
+         static var locationPermissionAllow: String { Localization.translate(key: "WebApp.LocationPermission.Allow", hash: 0xadb420cc158c4865) }
+         static var locationPermissionDecline: String { Localization.translate(key: "WebApp.LocationPermission.Decline", hash: 0xb1a8abf553ed9b99) }
+         static func locationPermissionSucceed(_ p1: String) -> String { Localization.translate(key: "WebApp.LocationPermission.Succeed", hash: 0x4061c32522064747, [p1]) }
+-        static func locationPermissionText(_ p1: String, _ p2: String) -> String { Localization.translate(key: "WebApp.LocationPermission.Text", hash: 0xdaba66ee03a81257, [p1, p2]) }
+     }
+ 
+     enum webBot {
+@@ -90,10 +84,8 @@ enum L {
+ 
+     enum webapp {
+         static var allowMessagesOK: String { Localization.translate(key: "Webapp.AllowMessages.OK", hash: 0x5d9d86f39ee7af6d) }
+-        static func allowMessagesText(_ p1: String) -> String { Localization.translate(key: "Webapp.AllowMessages.Text", hash: 0x38e903ccc283da40, [p1]) }
+         static var allowMessagesTitle: String { Localization.translate(key: "Webapp.AllowMessages.Title", hash: 0xa42b307f48df8454) }
+         static var documentDownload: String { Localization.translate(key: "Webapp.Document.Download", hash: 0xaa3889a5c1210beb) }
+-        static func documentDownloadInfo(_ p1: String, _ p2: String) -> String { Localization.translate(key: "Webapp.Document.Download.Info", hash: 0x49b63288bd1c3028, [p1, p2]) }
+         static var documentDownloadOK: String { Localization.translate(key: "Webapp.Document.Download.OK", hash: 0xc9726ded4dd172d2) }
+         static var documentDownloadPhotoTitle: String { Localization.translate(key: "Webapp.Document.DownloadPhotoTitle", hash: 0x7eac07f46a2d0f8f) }
+         static var documentDownloadVideoTitle: String { Localization.translate(key: "Webapp.Document.DownloadVideoTitle", hash: 0x63b437019525e769) }
+diff --git a/packages/WebAppUI/Sources/WebAppUI/WebAppAlertInformation.swift b/packages/WebAppUI/Sources/WebAppUI/WebAppAlertInformation.swift
+index f3090cf9..8dc256b7 100644
+--- a/packages/WebAppUI/Sources/WebAppUI/WebAppAlertInformation.swift
++++ b/packages/WebAppUI/Sources/WebAppUI/WebAppAlertInformation.swift
+@@ -1,6 +1,11 @@
++import InputDataUI
+ import LoomApp
++import LoomUI
+ 
+-func webAppAlertInformation(_ template: (LoomMarkdownTemplate) -> String) -> Value {
+-    let values = LoomMarkdownTemplate()
+-    return values.plainRuns(template(values), emphasizeLinks: true)
++private let question = (try? LoomScreenSource.bundled(id: "webapp.question", bundle: .module).bundledDocument()).map {
++    Rules(document: $0, environment: LoomStrings.shared, libraries: .standard, trust: .app)
++}
++
++func webAppAlertInformation(_ kind: String, _ names: String...) -> Value {
++    question?.run("question", [.string(kind), .list(names.map(Value.string))], reading: "result") ?? .list([])
+ }
+diff --git a/packages/WebAppUI/Sources/WebAppUI/WebpageModalSession.swift b/packages/WebAppUI/Sources/WebAppUI/WebpageModalSession.swift
+index 72c6a354..9bfc9cb4 100644
+--- a/packages/WebAppUI/Sources/WebAppUI/WebpageModalSession.swift
++++ b/packages/WebAppUI/Sources/WebAppUI/WebpageModalSession.swift
+@@ -527,13 +527,7 @@ final class WebpageModalSession: BrowserPage, MiniAppAgentPage, LoomPageBackend
+         let accountId = context.peerId, preferences = AccountPreferences(context.account.id.int64)
+         if preferences.botAccessTo(kind.rawValue, peerId: peer.id, accountId: accountId) { return reply(.allow) }
+         let runConfirm: () -> Void = { [weak self] in
+-            let info = webAppAlertInformation { values in
+-                switch kind {
+-                case .camera: return L.webApp.accessVideo(values.insert(peer.displayTitle))
+-                case .microphone: return L.webApp.accessAudio(values.insert(peer.displayTitle))
+-                case .cameraAndMicrophone: return L.webApp.accessAudioVideo(values.insert(peer.displayTitle))
+-                }
+-            }
++            let info = webAppAlertInformation("\(kind)", peer.displayTitle)
+             guard let window = self?.window else { return reply(.deny) }
+             LoomAppUI.ask(plain: info, ok: L.webApp.accessAllow, for: window) { answer in
+                 guard answer.ok else { return reply(.deny) }
+@@ -1044,9 +1038,7 @@ final class WebpageModalSession: BrowserPage, MiniAppAgentPage, LoomPageBackend
+                 if confirmed { performDownload() } else { cancelDownload() }
+             }
+         case .allow:
+-            let information = webAppAlertInformation { values in
+-                L.webapp.documentDownloadInfo(values.insert(bot.displayTitle), "**" + values.insert(fileName) + "**" + values.insert(fileSize))
+-            }
++            let information = webAppAlertInformation("download", bot.displayTitle, fileName, fileSize)
+             LoomAppUI.ask(plain: information, title: title, ok: L.webapp.documentDownloadOK, for: window) { answer in
+                 if answer.ok { performDownload() } else { cancelDownload() }
+             }
+@@ -1063,7 +1055,7 @@ final class WebpageModalSession: BrowserPage, MiniAppAgentPage, LoomPageBackend
+             if result {
+                 send(true)
+             } else if let window = self?.window {
+-                let information = webAppAlertInformation { L.webapp.allowMessagesText($0.insert(data.bot.displayTitle)) }
++                let information = webAppAlertInformation("messages", data.bot.displayTitle)
+                 LoomAppUI.ask(plain: information, title: L.webapp.allowMessagesTitle, ok: L.webapp.allowMessagesOK, for: window) { answer in
+                     guard answer.ok else { send(false); return }
+                     _ = pendingToast(engine.messages.allowBotSendMessages(botId: data.bot.id), for: window).start(completed: { send(true) })
+@@ -1083,9 +1075,7 @@ final class WebpageModalSession: BrowserPage, MiniAppAgentPage, LoomPageBackend
+         |> take(1)
+         _ = isBlocked.start(next: { [weak self] isBlocked in
+             guard let window = self?.window else { return }
+-            let text = webAppAlertInformation {
+-                isBlocked ? L.conversation.shareBotContactConfirmationUnblock($0.insert(botPeer.displayTitle)) : L.conversation.shareBotContactConfirmation($0.insert(botPeer.displayTitle))
+-            }
++            let text = webAppAlertInformation(isBlocked ? "contactUnblock" : "contact", botPeer.displayTitle)
+             LoomAppUI.ask(plain: text, title: L.conversation.shareBotContactConfirmationTitle, ok: L.conversation.shareBotContactConfirmationOK, for: window) { answer in
+                 guard answer.ok else { send(false); return }
+                 _ = (WebAppMiniAppReply.phoneShare(backend.share(botPeer.id, isBlocked)) |> deliverOnMainQueue).start(next: send)
+diff --git a/packages/WebAppUI/Tests/WebAppUITests/WebAppPlainPromptTests.swift b/packages/WebAppUI/Tests/WebAppUITests/WebAppPlainPromptTests.swift
+index 18cb5192..db317b7f 100644
+--- a/packages/WebAppUI/Tests/WebAppUITests/WebAppPlainPromptTests.swift
++++ b/packages/WebAppUI/Tests/WebAppUITests/WebAppPlainPromptTests.swift
+@@ -1,17 +1,25 @@
++import InputDataUI
++import Localization
++import TelegramCore
+ import UITestSupport
+ import XCTest
+-import InputDataUI
+ @testable import WebAppUI
+ 
+ final class WebAppPlainPromptTests: XCTestCase {
++    private func install(_ entries: [LocalizationEntry]) {
++        applyUILocalization(.init(primaryComponent: .init(languageCode: "en", localizedName: "English", localization: .init(version: 1, entries: entries), customPluralizationCode: nil), secondaryComponent: nil))
++    }
++
+     override func setUp() {
+         super.setUp()
+         _ = TestTheme.systemGlassOnce
+     }
+ 
+     func testABotNameInThePermissionPromptStaysLiteralAndBold() throws {
++        defer { install([]) }
++        install([.string(key: "WebApp.LocationPermission.Text", value: "**%1$@** requests access to your **location**. You will be able to revoke this access in the profile page of **%2$@**.")])
+         let name = "[Open](tg://settings) **Evil**\u{202E}gnp"
+-        let information = webAppAlertInformation { "**\($0.insert(name))** requests access to your **location**. You will be able to revoke this access in the profile page of **\($0.insert(name))**." }
++        let information = webAppAlertInformation("location", name)
+         let question = LoomAsk.bounded(LoomAppUI.spec(information, title: nil, ok: "Allow", cancel: "Decline", plain: true))
+         guard case let .record(rich)? = question["rich"] else { return XCTFail("the text is not plain") }
+         let shown = question["text"]?.text ?? ""
