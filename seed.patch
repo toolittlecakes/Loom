@@ -1,0 +1,53 @@
+diff --git a/packages/TelegramHelpers/Sources/TelegramHelpers/OfflineAccountSeed.swift b/packages/TelegramHelpers/Sources/TelegramHelpers/OfflineAccountSeed.swift
+index 93249734..b7f7c56f 100644
+--- a/packages/TelegramHelpers/Sources/TelegramHelpers/OfflineAccountSeed.swift
++++ b/packages/TelegramHelpers/Sources/TelegramHelpers/OfflineAccountSeed.swift
+@@ -257,9 +257,19 @@ public enum OfflineAccountSeed {
+     }
+ 
+     private static func populateGroup(transaction: EngineTestTransaction, timestamp: Int32) {
+-        transaction.updatePeersInternal([user(secondFriendId, "Bob", "Marley")], update: { _, updated in updated })
++        transaction.updatePeersInternal([user(secondFriendId, "**[a](b)**", "")], update: { _, updated in updated })
+         group(groupId, title: "Lab Group", about: "Everybody who works in the lab", created: timestamp - 7200, transaction: transaction, timestamp: timestamp)
+         transaction.replaceContactPeerIds([friendId, secondFriendId])
++        transaction.updatePeerCachedData(peerIds: [secondFriendId]) { _, _ in CachedUserData().withUpdatedBusinessIntro(TelegramBusinessIntro(title: "Welcome", text: "Ask me anything", stickerFile: nil)) }
++        transaction.closeHistoryRange(peerId: secondFriendId, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... Int32.max)
++        for (index, flags) in [BotUserInfoFlags.hasWebApp, [.hasWebApp, .canEdit]].enumerated() {
++            let id = EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: ._internalFromInt64Value(7_770_010 + Int64(index)))
++            transaction.updatePeersInternal([TelegramUser(id: id, accessHash: .personal(1), firstName: index == 0 ? "Helper Bot" : "My Bot", lastName: nil, username: index == 0 ? "helperbot" : "mylabbot", phone: nil, photo: [], botInfo: BotUserInfo(flags: flags, inlinePlaceholder: nil), restrictionInfo: nil, flags: [], emojiStatus: nil, usernames: [], storiesHidden: nil, nameColor: nil, backgroundEmojiId: nil, profileColor: nil, profileBackgroundEmojiId: nil, subscriberCount: nil, verificationIconFileId: nil)]) { $1 }
++            transaction.updatePeerCachedData(peerIds: [id]) { _, _ in CachedUserData().withUpdatedAbout("Helps in the lab") }
++            transaction.updatePeerChatListInclusion(id, inclusion: .ifHasMessagesOrOneOf(groupId: .root, pinningIndex: nil, minTimestamp: nil))
++            let _ = transaction.addMessages([EngineTestStoreMessage(id: EngineMessage.Id(peerId: id, namespace: Namespaces.Message.Cloud, id: 1), customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: nil, timestamp: timestamp - 5000 - Int32(index), flags: [.Incoming], tags: [], globalTags: [], localTags: [], forwardInfo: nil, authorId: id, text: "Hello", attributes: [], media: [])], location: .UpperHistoryBlock)
++            transaction.closeHistoryRange(peerId: id, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... Int32.max)
++        }
+         transaction.updatePeerCachedData(peerIds: [friendId]) { _, _ in CachedUserData().withUpdatedAbout("Keeps the rig calibrated") }
+         let voice = file(voiceItem, mimeType: "audio/ogg", size: 4_096,
+                             attributes: [.Audio(isVoice: true, duration: 7, title: nil, performer: nil, waveform: waveform)])
+@@ -281,7 +291,26 @@ public enum OfflineAccountSeed {
+             (secondFriendId, "Nice, see you soon", nil, []),
+             (selfId, "", sticker, []),
+             (selfId, "", round, [.voiceOrInstantVideo]),
+-            (selfId, "", contact, [])
++            (selfId, "", contact, []),
++            (secondFriendId, "", TelegramMediaAction(action: .titleUpdated(title: "**[a](b)** {{1}}")), []),
++            (secondFriendId, "", TelegramMediaAction(action: .addedMembers(peerIds: [friendId, selfId])), []),
++            (selfId, "", TelegramMediaAction(action: .removedMembers(peerIds: [secondFriendId])), []),
++            (secondFriendId, "", TelegramMediaAction(action: .joinedByLink(inviter: friendId)), []),
++            (secondFriendId, "", TelegramMediaAction(action: .groupCreatorChange(.init(kind: .pending, targetPeerId: friendId))), []),
++            (secondFriendId, "", TelegramMediaAction(action: .historyScreenshot), []),
++            (secondFriendId, "", TelegramMediaAction(action: .messageAutoremoveTimeoutUpdated(period: 86400, autoSettingSource: secondFriendId)), []),
++            (secondFriendId, "", TelegramMediaAction(action: .geoProximityReached(from: secondFriendId, to: friendId, distance: 20)), []),
++            (secondFriendId, "", TelegramMediaAction(action: .setChatTheme(chatTheme: .emoticon("🌙"))), []),
++            (secondFriendId, "", TelegramMediaAction(action: .pinnedMessageUpdated), []),
++            (secondFriendId, "", TelegramMediaAction(action: .topicEdited(components: [.title("**Rig** notes")])), []),
++            (secondFriendId, "", TelegramMediaAction(action: .suggestedBirthday(TelegramBirthday(day: 3, month: 5, year: 1990))), []),
++            (secondFriendId, "", TelegramMediaAction(action: .pollOptionAppended(TelegramMediaPollOption(text: "**Tea**", entities: [], opaqueIdentifier: Data([1]), date: nil, addedBy: nil))), []),
++            (secondFriendId, "", TelegramMediaAction(action: .copyProtectionToggle(previousValue: false, newValue: true)), []),
++            (selfId, "", TelegramMediaAction(action: .requestedPeer(buttonId: 0, peerIds: [secondFriendId, friendId])), []),
++            (secondFriendId, "", TelegramMediaAction(action: .managedBotCreated(botId: friendId)), []),
++            (secondFriendId, "", TelegramMediaAction(action: .groupPhoneCall(callId: 1, accessHash: 1, scheduleDate: nil, duration: nil)), []),
++            (secondFriendId, "", TelegramMediaAction(action: .paymentSent(currency: "USD", totalAmount: 4200, invoiceSlug: nil, isRecurringInit: false, isRecurringUsed: false)), []),
++            (secondFriendId, "", TelegramMediaAction(action: .giveawayResults(winners: 3, unclaimed: 2, stars: true)), [])
+         ]
+         let reactions = ReactionsMessageAttribute(canViewList: false, isTags: false, reactions: [
+             MessageReaction(value: .builtin("👍"), count: 3, chosenOrder: nil), MessageReaction(value: .builtin("🔥"), count: 1, chosenOrder: 0)
