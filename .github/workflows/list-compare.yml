@@ -1,0 +1,36 @@
+name: Telegram list timing
+on:
+  push:
+    branches: [ci/telegram-list-compare]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: telegram-list-compare
+  cancel-in-progress: true
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env: {DEBIAN_FRONTEND: noninteractive, GH_TOKEN: "${{ github.token }}"}
+    steps:
+      - name: Packages
+        run: |
+          sudo apt-get update -q; sudo apt-get install -yq libwebkit2gtk-4.1-0 libpulse0 libpipewire-0.3-0 libasound2t64 libgbm1 libxkbcommon-x11-0 libxtst6 libfontconfig1 libfreetype6 mesa-vulkan-drivers xvfb dbus-x11 zstd > /dev/null
+          sudo mkdir -p /opt/swift
+          curl -sSf https://download.swift.org/swift-6.4.4-release/ubuntu2404/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-ubuntu24.04.tar.gz | sudo tar xz --strip-components=1 -C /opt/swift
+          cd ~; for b in before after new; do gh run download 53161817356 -R $GITHUB_REPOSITORY -n fair-$b -D p-$b; zstd -dc p-$b/fair.tar.zst | tar x; done
+      - name: Compare
+        run: |
+          cd ~; lscpu | grep "Model name"; export PATH=/opt/swift/usr/bin:$PATH
+          for order in "before after new" "after new before" "new before after" "before new after" "new after before" "after before new"; do for b in $order; do
+            (set +e; . ~/env-$b.sh; xvfb-run -a dbus-run-session $HOME/t-$b/out/Products/Release-linux-x86_64/ChatModeTypesTests-test-runner ChatModeTypesTests.PreviewTimeTests/testTimeOfTwoHundredLines > out-$b.log 2>&1; echo "RUN $b exit $?"; grep -q TIME out-$b.log || tail -5 out-$b.log; grep TIME out-$b.log | sed "s/^TIME/FAIR $b/" | cut -d"|" -f1,2 | tee -a fair.txt)
+          done; done
+          python3 - <<'PY'
+          import re,collections
+          d=collections.defaultdict(list)
+          for l in open("fair.txt"):
+              m=re.match(r"FAIR (\w+) (.*?): 200 lines (\d+) us",l)
+              d[m[2],m[1]].append(int(m[3]))
+          for n in dict.fromkeys(k[0] for k in d): print("SUM",n,{b:(sorted(d[n,b])[len(d[n,b])//2],min(d[n,b]),max(d[n,b])) for b in("before","after","new")})
+          PY
