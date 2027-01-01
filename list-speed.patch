@@ -1,0 +1,406 @@
+diff --git a/packages/ChatModeTypes/Sources/ChatModeTypes/Loom/chat.service.presentation.loom b/packages/ChatModeTypes/Sources/ChatModeTypes/Loom/chat.service.presentation.loom
+index 77e75c85..63a43117 100644
+--- a/packages/ChatModeTypes/Sources/ChatModeTypes/Loom/chat.service.presentation.loom
++++ b/packages/ChatModeTypes/Sources/ChatModeTypes/Loom/chat.service.presentation.loom
+@@ -10,8 +10,14 @@ let author = "[{{0}}](author)"
+ 
+ func said(text, values) = text == nil ? nil : markdown.filled(text, values, ["bold": ["bold": true], "link": [:]])
+ 
++func named(f, tokens) = f.plain ? f : mergeRecord(f, tokens)
++
++func sentence(f, text, values) = f.plain && text != nil ? replace(text, "**", "") : said(text, values)
++
+ func people(names) = join(map(names, (_, i) => "[{{\(i + 1)}}](\(i))"), ", ")
+ 
++func members(f) = f.plain ? join(f.names, ", ") : people(f.names)
++
+ func durationLabel(seconds) = countdown.setting(seconds)
+ 
+ func timerText(f) {
+@@ -42,13 +48,15 @@ func themeText(f) =
+     : f.emoji == "" ? l10n("Chat.Service.DisabledTheme", f.author) : l10n("Chat.Service.UpdateTheme", f.author, f.emoji)
+ 
+ on groupCreated(f) {
+-    output = said(f.channel ? l10n("ChatService.ChannelCreated") : l10n("Chat.Service.Group.Created1", author, "{{1}}"), [f.author, f.title])
++    let n = named(f, ["author": author, "title": "{{1}}"])
++    output = sentence(f, f.channel ? l10n("ChatService.ChannelCreated") : l10n("Chat.Service.Group.Created1", n.author, n.title), [f.author, f.title])
+ }
+ 
+-on photo(f) { output = said(photoText([...f, "author": author]), [f.author]) }
++on photo(f) { output = sentence(f, photoText(named(f, ["author": author])), [f.author]) }
+ 
+ on title(f) {
+-    output = said(f.channel ? l10n("Chat.Service.Channel.UpdatedTitle", "{{1}}") : l10n("Chat.Service.Group.UpdatedTitle1", author, "{{1}}"), [f.author, f.title])
++    let n = named(f, ["author": author, "title": "{{1}}"])
++    output = sentence(f, f.channel ? l10n("Chat.Service.Channel.UpdatedTitle", n.title) : l10n("Chat.Service.Group.UpdatedTitle1", n.author, n.title), [f.author, f.title])
+ }
+ 
+ on customText(f) { output = contains(f.text, "post_suggest") }
+@@ -76,7 +84,8 @@ on proximity(f) {
+ 
+ on giftTheme(f) {
+     let title = "\(f.title) #\(f.number)"
+-    output = said(f.incoming ? l10n("Chat.Theme.OtherSet", author, "{{1}}") : l10n("Chat.Theme.SelfSet", "{{1}}"), [f.author, title])
++    let n = named([...f, "title": title], ["author": author, "title": "{{1}}"])
++    output = sentence(f, f.incoming ? l10n("Chat.Theme.OtherSet", n.author, n.title) : l10n("Chat.Theme.SelfSet", n.title), [f.author, title])
+ }
+ 
+ func giftSender(f) = f.sender != nil ? l10n("Chat.Service.StarGift.From", f.sender)
+@@ -121,20 +130,22 @@ on uniqueGiftCard(f) {
+ }
+ 
+ on theme(f) {
+-    output = said(themeText([...f, "author": author, "emoji": f.emoji == "" ? "" : "[{{1}}](emoji)"]), [f.author, f.emoji])
++    output = sentence(f, themeText(named(f, ["author": author, "emoji": f.emoji == "" ? "" : "[{{1}}](emoji)"])), [f.author, f.emoji])
+ }
+ 
+ on suggestedPhoto(f) {
+-    output = said(f.hasImage
+-        ? f.byAccount ? l10n("Chat.Service.SuggestPhoto.Info.You", "{{1}}") : l10n("Chat.Service.SuggestPhoto.Info", author)
+-        : f.byAccount ? l10n("Chat.Service.YouSuggestedPhoto") : l10n("Chat.Service.SuggestedPhoto", author), [f.author, f.peer])
++    let n = named(f, ["author": author, "peer": "{{1}}"])
++    output = sentence(f, f.hasImage
++        ? f.byAccount ? l10n("Chat.Service.SuggestPhoto.Info.You", n.peer) : l10n("Chat.Service.SuggestPhoto.Info", n.author)
++        : f.byAccount ? l10n("Chat.Service.YouSuggestedPhoto") : l10n("Chat.Service.SuggestedPhoto", n.author), [f.author, f.peer])
+ }
+ 
+ on suggestedBirthday(f) {
+-    output = said(f.byAccount ? l10n("Chat.Service.Birthday.SuggestedToOther", "{{1}}") : l10n("Chat.Service.Birthday.SuggestedToYou", author), [f.author, f.peer])
++    let n = named(f, ["author": author, "peer": "{{1}}"])
++    output = sentence(f, f.byAccount ? l10n("Chat.Service.Birthday.SuggestedToOther", n.peer) : l10n("Chat.Service.Birthday.SuggestedToYou", n.author), [f.author, f.peer])
+ }
+ 
+-on wallpaper(f) { output = said(wallpaperText([...f, "author": author, "peer": "{{1}}"]), [f.author, f.peer]) }
++on wallpaper(f) { output = sentence(f, wallpaperText(named(f, ["author": author, "peer": "{{1}}"])), [f.author, f.peer]) }
+ 
+ func copyRequestExpiry(f) = f.expired || f.timestamp + f.period < f.now ? l10n("ChatService.CopyProtection.RequestExpired") : nil
+ 
+@@ -151,11 +162,12 @@ on copyProtection(f) {
+     let name = f.byAccount ? l10n("Chat.Service.You") : f.author
+     let pending = f.expired != nil
+     let expiry = pending ? copyRequestExpiry(f) : nil
++    let who = f.plain ? name : author
+     let text = pending
+-        ? f.disabled ? l10n("ChatService.CopyProtection.WouldLikeDisable", author) : l10n("ChatService.CopyProtection.WouldLikeEnable", author)
+-        : f.disabled ? l10n("ChatService.CopyProtection.SharingDisabled", author) : l10n("ChatService.CopyProtection.SharingEnabled", author)
++        ? f.disabled ? l10n("ChatService.CopyProtection.WouldLikeDisable", who) : l10n("ChatService.CopyProtection.WouldLikeEnable", who)
++        : f.disabled ? l10n("ChatService.CopyProtection.SharingDisabled", who) : l10n("ChatService.CopyProtection.SharingEnabled", who)
+     let canAnswer = pending && f.privateChat && f.incoming && !f.byAccount
+-    output = expiry != nil ? ["text": said(expiry, [])] : ["text": said(text, [name]), "details": pending ? said(sharingRequestDetails(f, author), [name]) : nil,
++    output = expiry != nil ? ["text": sentence(f, expiry, [])] : f.plain ? ["text": sentence(f, text, [])] : ["text": said(text, [name]), "details": pending ? said(sharingRequestDetails(f, author), [name]) : nil,
+         "request": canAnswer ? f.disabled : nil, "accept": canAnswer ? f.disabled : nil, "reject": canAnswer ? f.previous : nil]
+ }
+ 
+@@ -188,16 +200,18 @@ on inviteToCall(f) {
+ }
+ 
+ on memberChange(f) {
+-    let text = f.own ? f.adding ? l10n("Chat.Service.Group.AddedSelf", author) : l10n("Chat.Service.Group.RemovedSelf", author)
+-        : f.adding ? l10n("Chat.Service.Group.AddedMembers1", author, people(f.names)) : l10n("Chat.Service.Group.RemovedMembers1", author, people(f.names))
+-    output = said(text, [f.author] + f.names)
++    let n = named(f, ["author": author])
++    let text = f.own ? f.adding ? l10n("Chat.Service.Group.AddedSelf", n.author) : l10n("Chat.Service.Group.RemovedSelf", n.author)
++        : f.adding ? l10n("Chat.Service.Group.AddedMembers1", n.author, members(f)) : l10n("Chat.Service.Group.RemovedMembers1", n.author, members(f))
++    output = sentence(f, text, [f.author] + f.names)
+ }
+ 
+ on memberNotice(f) {
+-    output = said(f.kind == "joinedByLink" ? l10n("Chat.Service.Group.JoinedByLink", author)
+-        : f.kind == "joinedTelegram" ? l10n("Chat.Service.PeerJoinedTelegram", author)
++    let n = named(f, ["author": author])
++    output = sentence(f, f.kind == "joinedByLink" ? l10n("Chat.Service.Group.JoinedByLink", n.author)
++        : f.kind == "joinedTelegram" ? l10n("Chat.Service.PeerJoinedTelegram", n.author)
+         : f.byAccount ? f.channel ? l10n("ChatService.JoinedChannelByRequest") : l10n("ChatService.JoinedGroupByRequest")
+-        : f.channel ? l10n("ChatService.UserJoinedChannelByRequest", author) : l10n("ChatService.UserJoinedGroupByRequest", author), [f.author])
++        : f.channel ? l10n("ChatService.UserJoinedChannelByRequest", n.author) : l10n("ChatService.UserJoinedGroupByRequest", n.author), [f.author])
+ }
+ 
+ on joinedChannel { output = said(l10n("ChatService.JoinedChannel"), []) }
+@@ -213,12 +227,13 @@ on communityChanged(f) {
+ }
+ 
+ on joinedViaCommunity(f) {
+-    output = said(f.byAccount ? l10n("TextUtils.JoinedViaCommunityYou") : l10n("TextUtils.JoinedViaCommunity", author), [f.author])
++    output = sentence(f, f.byAccount ? l10n("TextUtils.JoinedViaCommunityYou") : l10n("TextUtils.JoinedViaCommunity", named(f, ["author": author]).author), [f.author])
+ }
+ 
+ on creatorChanged(f) {
+-    output = said(f.pending ? l10n("Notification.GroupCreatorChangePending", author, people(f.names))
+-        : l10n("Notification.GroupCreatorChangeApplied", author, people(f.names)), [f.author] + f.names)
++    let n = named(f, ["author": author])
++    output = sentence(f, f.pending ? l10n("Notification.GroupCreatorChangePending", n.author, members(f))
++        : l10n("Notification.GroupCreatorChangeApplied", n.author, members(f)), [f.author] + f.names)
+ }
+ 
+ on botNotice(f) {
+@@ -344,26 +359,27 @@ on pollOption(f) {
+ 
+ func starGiftPrice(stars) = l10nPlural("Star.List.Item.Count", stars)
+ 
+-func ownStarGiftText(f, price, upgrade) =
++func ownStarGiftText(f, n, price, upgrade) =
+     f.own ? l10n("Notification.StarsGift.Self.Bought", price)
+     : !f.chat ? upgrade != nil ? l10n("Chat.StarsGift.UpgradeSent", upgrade) : l10n("Chat.StarsGift.SentYou", price)
+     : upgrade == nil || f.recipient == nil ? l10n("Chat.Service.StarGift.SentYou", price)
+-    : f.sender == nil ? l10n("Notification.StarsGift.UpgradeGeneric", upgrade, "{{1}}")
+-    : f.senderIsAccount ? l10n("Notification.StarsGift.UpgradeToSelf", upgrade, "{{1}}")
+-    : l10n("Notification.StarsGift.UpgradeFromOther", upgrade, "{{1}}", "{{2}}")
++    : f.sender == nil ? l10n("Notification.StarsGift.UpgradeGeneric", upgrade, n.recipient)
++    : f.senderIsAccount ? l10n("Notification.StarsGift.UpgradeToSelf", upgrade, n.recipient)
++    : l10n("Notification.StarsGift.UpgradeFromOther", upgrade, n.recipient, n.sender)
+ 
+-func otherStarGiftText(f, price, upgrade) =
++func otherStarGiftText(f, n, price, upgrade) =
+     f.auction ? l10n("Notification.StarsGift.Self.AuctionBought", starGiftPrice(f.price))
+-    : upgrade != nil ? !f.chat ? l10n("Chat.StarsGift.UpgradeSentBy", author, upgrade)
+-        : f.sender != nil && !f.senderIsAccount ? l10n("Chat.StarsGift.Upgrade.Other", author, upgrade, "{{2}}")
+-        : l10n("Chat.StarsGift.Upgrade.Self", author, upgrade)
+-    : f.sender != nil && f.channel != nil ? l10n("Chat.Service.StarGift.ChannelSelt", f.senderIsAuthor ? "[{{3}}](author)" : "{{3}}", "{{4}}", price)
+-    : l10n("Chat.Service.StarGift.Sent", author, price)
++    : upgrade != nil ? !f.chat ? l10n("Chat.StarsGift.UpgradeSentBy", n.author, upgrade)
++        : f.sender != nil && !f.senderIsAccount ? l10n("Chat.StarsGift.Upgrade.Other", n.author, upgrade, n.sender)
++        : l10n("Chat.StarsGift.Upgrade.Self", n.author, upgrade)
++    : f.sender != nil && f.channel != nil ? l10n("Chat.Service.StarGift.ChannelSelt", f.senderIsAuthor && !f.plain ? "[{{3}}](author)" : n.senderTitle, n.channel, price)
++    : l10n("Chat.Service.StarGift.Sent", n.author, price)
+ 
+ on starGift(f) {
+     let price = starGiftPrice(f.price + (f.separate ? 0 : f.upgradeStars ?? 0))
+     let upgrade = f.prepaid && f.upgradeStars != nil ? starGiftPrice(f.upgradeStars) : nil
+-    output = said(f.byAccount ? ownStarGiftText(f, price, upgrade) : otherStarGiftText(f, price, upgrade), [f.author, f.recipient, f.sender, f.senderTitle, f.channel])
++    let n = named(f, ["author": author, "recipient": "{{1}}", "sender": "{{2}}", "senderTitle": "{{3}}", "channel": "{{4}}"])
++    output = sentence(f, f.byAccount ? ownStarGiftText(f, n, price, upgrade) : otherStarGiftText(f, n, price, upgrade), [f.author, f.recipient, f.sender, f.senderTitle, f.channel])
+ }
+ 
+ func uniqueGiftText(f, name) =
+@@ -378,14 +394,14 @@ func uniqueGiftText(f, name) =
+     : f.transferred ? f.byAccount ? l10n("Notification.StarsGift.TransferYou") : l10n("Notification.StarsGift.Transfer", name)
+     : ""
+ 
+-on uniqueGift(f) { output = said(uniqueGiftText(f, f.named ? author : "{{0}}"), [f.name, f.gift, f.price]) }
++on uniqueGift(f) { output = sentence(f, uniqueGiftText(f, f.plain ? f.name : f.named ? author : "{{0}}"), [f.name, f.gift, f.price]) }
+ 
+-func giftOfferText(f) =
+-    f.expired ? f.byAccount ? l10n("Chat.Service.Offer.ExpiredYou", "{{0}}", "{{1}}", "{{2}}") : l10n("Chat.Service.Offer.ExpiredOther", "{{0}}", "{{1}}", "{{2}}")
+-    : f.declined ? f.byAccount ? l10n("Chat.Service.Offer.RejectedYou", "{{0}}", "{{1}}", "{{2}}") : l10n("Chat.Service.Offer.RejectedOther", "{{0}}", "{{1}}", "{{2}}")
+-    : f.byAccount ? l10n("Chat.Service.Offer.SentOffer", "{{2}}", "{{0}}", "{{1}}") : l10n("Chat.Service.Offer.ReceivedOffer", "{{0}}", "{{2}}", "{{1}}")
++func giftOfferText(f, n) =
++    f.expired ? f.byAccount ? l10n("Chat.Service.Offer.ExpiredYou", n.peer, n.gift, n.price) : l10n("Chat.Service.Offer.ExpiredOther", n.peer, n.gift, n.price)
++    : f.declined ? f.byAccount ? l10n("Chat.Service.Offer.RejectedYou", n.peer, n.gift, n.price) : l10n("Chat.Service.Offer.RejectedOther", n.peer, n.gift, n.price)
++    : f.byAccount ? l10n("Chat.Service.Offer.SentOffer", n.price, n.peer, n.gift) : l10n("Chat.Service.Offer.ReceivedOffer", n.peer, n.price, n.gift)
+ 
+-on giftOffer(f) { output = said(giftOfferText(f), [f.peer, f.gift, f.price]) }
++on giftOffer(f) { output = sentence(f, giftOfferText(f, named(f, ["peer": "{{0}}", "gift": "{{1}}", "price": "{{2}}"])), [f.peer, f.gift, f.price]) }
+ 
+ on onchainOffer(f) {
+     output = said(f.accepted ? l10n("Chat.ServiceItem.OfferAccepted", "{{0}}", "{{1}}") : l10n("Chat.ServiceItem.OnChainGiftOffer", "{{0}}"), [f.price, f.gift])
+@@ -459,7 +475,7 @@ func mixedGiveawayResults(f) {
+ }
+ 
+ on giveawayResults(f) {
+-    output = said(f.winners == 0 ? f.stars ? groupedPlural("ChatService.GiveawayResultsNoWinners.Stars", f.unclaimed)
++    output = sentence(f, f.winners == 0 ? f.stars ? groupedPlural("ChatService.GiveawayResultsNoWinners.Stars", f.unclaimed)
+         : groupedPlural("ChatService.GiveawayResultsNoWinners", f.unclaimed)
+         : f.unclaimed > 0 ? mixedGiveawayResults(f)
+         : f.stars ? groupedPlural("ChatService.GiveawayResults.Stars", f.winners)
+@@ -480,10 +496,13 @@ on paidMessage(f) {
+         : l10n("Notification.PaidMessagePriceChanged", author, countLabel), [f.author, f.peer])
+ }
+ 
+-on suggestedPostSuccess(f) { output = said(l10n("Chat.Service.SuggestPost.Success.Received", "{{0}}", "{{1}}"), [f.channel, f.amount]) }
++on suggestedPostSuccess(f) {
++    let n = named(f, ["channel": "{{0}}", "amount": "{{1}}"])
++    output = sentence(f, l10n("Chat.Service.SuggestPost.Success.Received", n.channel, n.amount), [f.channel, f.amount])
++}
+ 
+ on suggestedPostRefund(f) {
+-    output = said(!f.userInitiated ? l10n("Chat.Service.SuggestPost.Refunded.Deleted")
++    output = sentence(f, !f.userInitiated ? l10n("Chat.Service.SuggestPost.Refunded.Deleted")
+         : f.monoforum && f.canManageLinked ? l10n("Chat.Service.SuggestPost.Refunded.Other")
+         : l10n("Chat.Service.SuggestPost.Refunded.User"), [])
+ }
+diff --git a/packages/ChatModeTypes/Sources/ChatModeTypes/Loom/chat.service.presentation.test.loom b/packages/ChatModeTypes/Sources/ChatModeTypes/Loom/chat.service.presentation.test.loom
+index 5c78f261..5b35f2b0 100644
+--- a/packages/ChatModeTypes/Sources/ChatModeTypes/Loom/chat.service.presentation.test.loom
++++ b/packages/ChatModeTypes/Sources/ChatModeTypes/Loom/chat.service.presentation.test.loom
+@@ -1,3 +1,16 @@
++test "the chat list gets a line of text with the names in it" {
++    handle("title", args: [["plain": true, "channel": false, "author": "Ada", "title": "{{0}} [a](b)"]])
++    expect(state("output") == "Ada changed the group name to \"{{0}} [a](b)\"")
++    handle("photo", args: [["plain": true, "channel": false, "author": "Ada", "hasImage": true, "hasVideo": false]])
++    expect(state("output") == "Ada updated group photo")
++    handle("groupCreated", args: [["plain": true, "channel": false, "author": "Ada", "title": "Peers"]])
++    expect(state("output") == "Ada created the group \"Peers\"")
++    handle("memberChange", args: [["plain": true, "adding": true, "author": "{{1}}", "names": ["Bea", "Cy"]]])
++    expect(state("output") == "{{1}} invited Bea, Cy")
++    handle("giftTheme", args: [["plain": true, "title": "Moon", "number": 25, "incoming": true, "author": "Ada"]])
++    expect(state("output") == "Ada set Moon #25 as a new theme for this chat.")
++}
++
+ test "a name with marks and places in it stays as it is written" {
+     handle("title", args: [["channel": false, "author": "**[a](b)**", "title": "{{0}} ** {{1}}"]])
+     expect(state("output") == [["text": "**[a](b)**", "link": "author"], ["text": " changed the group name to \"{{0}} ** {{1}}\""]])
+diff --git a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ChatServicePresentation.swift b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ChatServicePresentation.swift
+index 792e49f2..19bbaf6a 100644
+--- a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ChatServicePresentation.swift
++++ b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ChatServicePresentation.swift
+@@ -36,8 +36,8 @@ public enum ChatServicePresentation {
+         })
+     }
+ 
+-    public static func members(_ action: TelegramMediaActionType, in message: EngineRawMessage, by author: String, byAccount: Bool, names: ([EnginePeer.Id]) -> [String]) -> Value? {
+-        let common: [String: Value] = ["author": .string(author), "byAccount": .bool(byAccount), "channel": .bool(message.peers[message.id.peerId]?.isChannel == true)]
++    public static func members(_ action: TelegramMediaActionType, in message: EngineRawMessage, by author: String, byAccount: Bool, plain: Bool = false, names: ([EnginePeer.Id]) -> [String]) -> Value? {
++        let common: [String: Value] = ["author": .string(author), "byAccount": .bool(byAccount), "channel": .bool(message.peers[message.id.peerId]?.isChannel == true), "plain": .bool(plain)]
+         func say(_ handler: String, _ facts: [String: Value]) -> Value? { resolve(handler, common.merging(facts) { $1 }) }
+         func list(_ ids: [EnginePeer.Id]) -> Value { .list(names(ids).map(Value.string)) }
+         func change(_ ids: [EnginePeer.Id], adding: Bool) -> Value? {
+@@ -60,19 +60,19 @@ public enum ChatServicePresentation {
+     }
+ 
+     public static func starGift(_ message: EngineMessage, authorName: String, accountPeerId: EnginePeer.Id, price: Int64, upgradeStars: Int64?, prepaid: Bool, upgradeSeparate: Bool,
+-                                auctionAcquired: Bool, senderId: EnginePeer.Id?, peerId: EnginePeer.Id?, chat: Bool, recipient: EnginePeer? = nil) -> Value? {
++                                auctionAcquired: Bool, senderId: EnginePeer.Id?, peerId: EnginePeer.Id?, chat: Bool, recipient: EnginePeer? = nil, plain: Bool = false) -> Value? {
+         let sender = senderId.flatMap { message.peers[$0] }
+         func name(_ title: String?) -> Value { title.map(Value.string) ?? .null }
+         return resolve("starGift", [
+-            "author": .string(authorName), "byAccount": .bool(message.author?.id == accountPeerId), "own": .bool(message.id.peerId == accountPeerId), "chat": .bool(chat),
++            "author": .string(authorName), "byAccount": .bool(message.author?.id == accountPeerId), "own": .bool(message.id.peerId == accountPeerId), "chat": .bool(chat), "plain": .bool(plain),
+             "price": .int(Int(price)), "upgradeStars": upgradeStars.map { .int(Int($0)) } ?? .null, "prepaid": .bool(prepaid), "separate": .bool(upgradeSeparate), "auction": .bool(auctionAcquired),
+             "sender": name(sender?.compactDisplayTitle), "senderTitle": name(sender?.displayTitle), "senderIsAccount": .bool(senderId == accountPeerId), "senderIsAuthor": .bool(senderId == message.author?.id),
+             "recipient": name(recipient?._asPeer().compactDisplayTitle), "channel": name(peerId.flatMap { message.peers[$0] }?.displayTitle)
+         ])
+     }
+ 
+-    public static func giftOffer(_ action: TelegramMediaActionType, in message: EngineRawMessage, byAccount: Bool) -> Value? {
+-        var facts: [String: Value] = ["peer": .string(message.peers[message.id.peerId]?.compactDisplayTitle ?? ""), "byAccount": .bool(byAccount)]
++    public static func giftOffer(_ action: TelegramMediaActionType, in message: EngineRawMessage, byAccount: Bool, plain: Bool = false) -> Value? {
++        var facts: [String: Value] = ["peer": .string(message.peers[message.id.peerId]?.compactDisplayTitle ?? ""), "byAccount": .bool(byAccount), "plain": .bool(plain)]
+         let offer: (gift: StarGift, amount: CurrencyAmount)
+         switch action {
+         case let .starGiftPurchaseOffer(gift, amount, _, _, _): offer = (gift, amount)
+@@ -85,15 +85,15 @@ public enum ChatServicePresentation {
+         return resolve("giftOffer", facts.merging(["gift": .string("\(gift.title) #\(gift.number)"), "price": .string(offer.amount.fullyFormatted)]) { $1 })
+     }
+ 
+-    public static func suggestedPost(_ action: TelegramMediaActionType, in message: EngineRawMessage, accountPeerId: EnginePeer.Id) -> Value? {
++    public static func suggestedPost(_ action: TelegramMediaActionType, in message: EngineRawMessage, accountPeerId: EnginePeer.Id, plain: Bool = false) -> Value? {
+         let peer = message.peers[message.id.peerId] as? TelegramChannel
+         let linked = peer?.linkedMonoforumId.flatMap { message.peers[$0] as? TelegramChannel }
+         let canManage = Value.bool(linked?.hasPermission(.manageDirect) == true)
+         switch action {
+         case let .suggestedPostSuccess(amount):
+-            return resolve("suggestedPostSuccess", ["channel": .string(peer?.title ?? ""), "amount": .string(amount.fullyFormatted)])
++            return resolve("suggestedPostSuccess", ["channel": .string(peer?.title ?? ""), "amount": .string(amount.fullyFormatted), "plain": .bool(plain)])
+         case let .suggestedPostRefund(info):
+-            return resolve("suggestedPostRefund", ["userInitiated": .bool(info.isUserInitiated), "monoforum": .bool(peer?.isMonoForum == true), "canManageLinked": canManage])
++            return resolve("suggestedPostRefund", ["userInitiated": .bool(info.isUserInitiated), "monoforum": .bool(peer?.isMonoForum == true), "canManageLinked": canManage, "plain": .bool(plain)])
+         case let .suggestedPostApprovalStatus(status):
+             var facts: [String: Value] = ["peer": .string((linked ?? peer)?.title ?? ""), "canManage": canManage, "incoming": .bool(message.effectivelyIncoming(accountPeerId))]
+             switch status {
+@@ -113,8 +113,8 @@ public enum ChatServicePresentation {
+         }
+     }
+ 
+-    public static func sharing(_ action: TelegramMediaActionType, in message: EngineRawMessage, by author: String, byAccount: Bool, context: (any AccountContextProtocol)?) -> LoomRecord? {
+-        var facts: [String: Value] = ["author": .string(author), "byAccount": .bool(byAccount)]
++    public static func sharing(_ action: TelegramMediaActionType, in message: EngineRawMessage, by author: String, byAccount: Bool, context: (any AccountContextProtocol)?, plain: Bool = false) -> LoomRecord? {
++        var facts: [String: Value] = ["author": .string(author), "byAccount": .bool(byAccount), "plain": .bool(plain)]
+         if case let .copyProtectionRequest(expired, previous, disabled) = action {
+             facts["privateChat"] = .bool(message.id.peerId.namespace == Namespaces.Peer.CloudUser)
+             facts["incoming"] = .bool(message.flags.contains(.Incoming))
+diff --git a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceMessageText.swift b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceMessageText.swift
+index 40dbde0a..6d29f28c 100644
+--- a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceMessageText.swift
++++ b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceMessageText.swift
+@@ -36,7 +36,7 @@ struct ServiceTextContext {
+     func text(for action: TelegramMediaActionType) -> (String, [MessageTextEntity]) {
+         switch action {
+         case .joinedViaCommunity, .addedMembers, .removedMembers, .joinedByLink, .joinedByRequest, .joinedChannel, .peerJoined, .groupCreatorChange, .groupCreated:
+-            let sentence = ChatServicePresentation.members(action, in: message, by: authorName, byAccount: authorId == accountPeerId) { ids in
++            let sentence = ChatServicePresentation.members(action, in: message, by: authorName, byAccount: authorId == accountPeerId, plain: true) { ids in
+                 let people = ids.compactMap { message.peers[$0] }
+                 if case .removedMembers = action { return people.map(\.compactDisplayTitle) }
+                 return people.map(\.displayTitle)
+diff --git a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceText/ChatServiceText.swift b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceText/ChatServiceText.swift
+index 0de263ca..6d646927 100644
+--- a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceText/ChatServiceText.swift
++++ b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceText/ChatServiceText.swift
+@@ -6,7 +6,7 @@ import TelegramUtils
+ extension ServiceTextContext {
+     func chatText(_ action: TelegramMediaActionType) -> (String, [MessageTextEntity]) {
+         var text: String = ""
+-        let facts: [String: Value] = ["author": .string(authorName), "byAccount": .bool(authorId == accountPeerId), "channel": .bool(peer.isChannel)]
++        let facts: [String: Value] = ["author": .string(authorName), "byAccount": .bool(authorId == accountPeerId), "channel": .bool(peer.isChannel), "plain": true]
+         switch action {
+         case .channelMigratedFromGroup, .groupMigratedToChannel:
+             text = L.chat.serviceGroupMigratedToSupergroup
+@@ -51,7 +51,7 @@ extension ServiceTextContext {
+             case let .gift(gift, _):
+                 guard let gift = gift.unique else { break }
+                 text = ChatServicePresentation.text("giftTheme", ["author": .string(authorName), "incoming": .bool(authorId != accountPeerId),
+-                                                                  "title": .string(gift.title), "number": .int(Int(gift.number))]) ?? ""
++                                                                  "title": .string(gift.title), "number": .int(Int(gift.number)), "plain": true]) ?? ""
+             }
+         case .suggestedProfilePhoto:
+             text = ChatServicePresentation.text("suggestedPhoto", facts) ?? ""
+@@ -63,7 +63,7 @@ extension ServiceTextContext {
+         case .suggestedBirthday:
+             text = ChatServicePresentation.text("suggestedBirthday", facts.merging(["peer": .string(message.peers[message.id.peerId]?.compactDisplayTitle ?? "")]) { $1 }) ?? ""
+         case .copyProtectionToggle, .copyProtectionRequest:
+-            text = ChatServicePresentation.plain(ChatServicePresentation.sharing(action, in: message, by: authorName, byAccount: authorId == accountPeerId, context: context)?["text"]) ?? ""
++            text = ChatServicePresentation.plain(ChatServicePresentation.sharing(action, in: message, by: authorName, byAccount: authorId == accountPeerId, context: context, plain: true)?["text"]) ?? ""
+         default:
+             break
+         }
+diff --git a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceText/GiftServiceText.swift b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceText/GiftServiceText.swift
+index 48e4ddfd..15065ac4 100644
+--- a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceText/GiftServiceText.swift
++++ b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceText/GiftServiceText.swift
+@@ -17,7 +17,7 @@ extension ServiceTextContext {
+             if let gift = gift.generic {
+                 text = ChatServicePresentation.plain(ChatServicePresentation.starGift(
+                     EngineMessage(message), authorName: authorName, accountPeerId: accountPeerId, price: gift.price, upgradeStars: upgradeStars, prepaid: isPrepaidUpgrade,
+-                    upgradeSeparate: upgradeSeparate, auctionAcquired: auctionAcquired, senderId: senderId, peerId: peerId, chat: false
++                    upgradeSeparate: upgradeSeparate, auctionAcquired: auctionAcquired, senderId: senderId, peerId: peerId, chat: false, plain: true
+                 )) ?? ""
+             }
+         case let .starGiftUnique(gift, isUpgrade, isTransferred, _, _, _, _, isPrepaidUpgrade, _, senderId, _, _, _, _, _, _, _, _, isCrafted, giftText, _, _):
+@@ -30,14 +30,14 @@ extension ServiceTextContext {
+                 } else if isCrafted || isTransferred || isUpgrade {
+                     text = ChatServicePresentation.text("uniqueGift", [
+                         "name": .string(authorName), "byAccount": .bool(authorId == accountPeerId), "crafted": .bool(isCrafted), "transferred": .bool(isTransferred),
+-                        "upgrade": .bool(isUpgrade && !isTransferred), "prepaid": .bool(isPrepaidUpgrade), "sent": .bool(senderId != nil)
++                        "upgrade": .bool(isUpgrade && !isTransferred), "prepaid": .bool(isPrepaidUpgrade), "sent": .bool(senderId != nil), "plain": true
+                     ]) ?? ""
+                 } else {
+                     text = L.chatList.textUniqueGift(gift.title + " #\(gift.number)")
+                 }
+             }
+         case .starGiftPurchaseOffer, .starGiftPurchaseOfferDeclined:
+-            text = ChatServicePresentation.plain(ChatServicePresentation.giftOffer(action, in: message, byAccount: authorId == accountPeerId)) ?? ""
++            text = ChatServicePresentation.plain(ChatServicePresentation.giftOffer(action, in: message, byAccount: authorId == accountPeerId, plain: true)) ?? ""
+         default:
+             break
+         }
+diff --git a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceText/PaymentServiceText.swift b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceText/PaymentServiceText.swift
+index d89e42fb..037f173e 100644
+--- a/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceText/PaymentServiceText.swift
++++ b/packages/ChatModeTypes/Sources/ChatModeTypes/MessageTextUtils/ServiceText/PaymentServiceText.swift
+@@ -26,7 +26,7 @@ extension ServiceTextContext {
+         case let .giveawayLaunched(stars):
+             text = stars.map { L.chat.serviceGiveawayStartedStars(authorName, Int($0)) } ?? L.chat.serviceGiveawayStarted(authorName)
+         case let .giveawayResults(winners, unclaimed, stars):
+-            text = ChatServicePresentation.text("giveawayResults", ["winners": .int(Int(winners)), "unclaimed": .int(Int(unclaimed)), "stars": .bool(stars)]) ?? ""
++            text = ChatServicePresentation.text("giveawayResults", ["winners": .int(Int(winners)), "unclaimed": .int(Int(unclaimed)), "stars": .bool(stars), "plain": true]) ?? ""
+         case let .boostsApplied(boosts):
+             text = boostsAppliedServiceText(boosts, sender: message.author?.compactDisplayTitle ?? "",
+                                             sentByAccount: message.author?.id == accountPeerId)
+@@ -73,7 +73,7 @@ extension ServiceTextContext {
+                 text = dappName.map { L.chat.serviceWalletRequestFrom($0) } ?? L.chat.serviceWalletRequest
+             }
+         case .suggestedPostSuccess, .suggestedPostRefund:
+-            text = ChatServicePresentation.plain(ChatServicePresentation.suggestedPost(action, in: message, accountPeerId: accountPeerId)) ?? ""
++            text = ChatServicePresentation.plain(ChatServicePresentation.suggestedPost(action, in: message, accountPeerId: accountPeerId, plain: true)) ?? ""
+         case .noPaidMessagesTokenUsed:
+             let peerName = message.peers[message.id.peerId]?.compactDisplayTitle ?? ""
+             let serviceText = noPaidMessagesTokenUsedText(peerName: peerName, isAuthor: authorId == accountPeerId)
