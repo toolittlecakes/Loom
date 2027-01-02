@@ -1,0 +1,54 @@
+name: Telegram again
+on:
+  push:
+    branches: [ci/telegram-live-scene]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  starts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        scenes: ["scene.premium.diamond scene.premium.star"]
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      LOOK_WAIT: "30"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Room on the disk
+        run: |
+          df -h / /mnt || true
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell /usr/local/share/chromium
+          sudo docker image prune -af > /dev/null || true
+          df -h /; free -g; nproc
+      - name: Packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq ca-certificates curl git python3 clang-18 lld-18 llvm-18 cmake ninja-build meson nasm gperf make patch perl pkg-config gcc \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev libglib2.0-dev libgbm-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev \
+            libx11-dev libxcomposite-dev libxdamage-dev libxext-dev libxfixes-dev libxrandr-dev libxtst-dev \
+            libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwebkit2gtk-4.1-dev \
+            fonts-dejavu-core fonts-noto-core libxtst6 mesa-vulkan-drivers xvfb xdotool imagemagick ffmpeg dbus-x11 openbox zstd > /dev/null
+          rustup update stable --no-self-update
+          sudo mkdir -p /opt/swift
+          curl -sSf https://download.swift.org/swift-6.4.4-release/ubuntu2404/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-ubuntu24.04.tar.gz | sudo tar xz --strip-components=1 -C /opt/swift
+          echo /opt/swift/usr/bin >> "$GITHUB_PATH"
+          /opt/swift/usr/bin/swift --version
+      - uses: actions/download-artifact@v4
+        timeout-minutes: 15
+        with: {name: "pin-app-next", path: /home/runner/pack, run-id: "53244664418", github-token: "${{ github.token }}"}
+      - name: Unpack before
+        run: cd ~ && zstd -dc pack/work-app.tar.zst | tar x --exclude='.git' --exclude='*.o' --exclude='*.swiftmodule' --exclude='ModuleCache' && rm -r pack && mv work-app work-before && du -sh work-before && df -h /
+      - uses: actions/download-artifact@v4
+        timeout-minutes: 15
+        with: {name: "pin-app-next", path: /home/runner/pack, run-id: "53278604641", github-token: "${{ github.token }}"}
+      - name: Unpack after
+        run: cd ~ && zstd -dc pack/work-app.tar.zst | tar x --exclude='.git' --exclude='*.o' --exclude='*.swiftmodule' --exclude='ModuleCache' && rm -r pack && mv work-app work-after && du -sh work-after && df -h /
+      - name: Again
+        run: xvfb-run -a -s "-screen 0 1400x900x24" dbus-run-session python3 -B $GITHUB_WORKSPACE/live-scene.py ${{ matrix.scenes }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "live-scene-${{ strategy.job-index }}", path: ~/out, retention-days: 5}
