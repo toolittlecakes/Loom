@@ -1,0 +1,25 @@
+name: Telegram compare pages
+on:
+  push:
+    branches: [ci/telegram-pin-compare]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/download-artifact@v4
+        with: {name: "pin-pages-before-${{ matrix.shard }}", path: before, run-id: "53220725271", github-token: "${{ github.token }}"}
+      - uses: actions/download-artifact@v4
+        with: {name: "pin-pages-after-${{ matrix.shard }}", path: after, run-id: "53220725271", github-token: "${{ github.token }}"}
+      - run: find before -maxdepth 2 | grep -v shots/ | head -40; uv run pin-compare.py
+      - uses: actions/upload-artifact@v4
+        with: {name: "pin-pairs-${{ matrix.shard }}", path: pairs, retention-days: 5, if-no-files-found: ignore}
