@@ -1,0 +1,36 @@
+name: Telegram compare next
+on:
+  push:
+    branches: [ci/telegram-next-compare]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/download-artifact@v4
+        with: {pattern: "pin-pages-after-*", path: all-before, run-id: "53220725271", github-token: "${{ github.token }}"}
+      - uses: actions/download-artifact@v4
+        with: {pattern: "pin-pages-next-*", path: all-after, run-id: "53244664418", github-token: "${{ github.token }}"}
+      - run: |
+          for d in before after; do
+            mkdir -p $d/shots; find all-$d -path "*/shots/*" -type f -exec mv -t $d/shots {} +
+            for part in all-$d/*; do n=${part##*-}; find $part -type f | while read f; do b=$(basename $f); case $b in clicks*) mv $f $d/$b;; *) mv $f $d/$b-$n-x;; esac; done; done
+          done
+          for p in all-before/* all-after/*; do echo "PART $p"; done; for d in before after; do ls $d | sed "s/-[0-9]*-.*//" | sort | uniq -c; done
+          SHARD=${{ matrix.shard }} uv run pin-compare.py
+      - if: matrix.shard == 0
+        uses: actions/download-artifact@v4
+        with: {name: look-again-2, path: la, run-id: "53254617367", github-token: "${{ github.token }}"}
+      - if: matrix.shard == 0
+        run: uv run again.py la | sed "s/^/AGAIN /"
+      - uses: actions/upload-artifact@v4
+        with: {name: "next-pairs-${{ matrix.shard }}", path: pairs, retention-days: 5, if-no-files-found: ignore}
