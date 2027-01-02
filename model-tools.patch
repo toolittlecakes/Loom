@@ -1,0 +1,27 @@
+diff --git a/packages/GalleryUI/Sources/GalleryModels/Loom/model.orbit.loom b/packages/GalleryUI/Sources/GalleryModels/Loom/model.orbit.loom
+index 6c17b768..f898652c 100644
+--- a/packages/GalleryUI/Sources/GalleryModels/Loom/model.orbit.loom
++++ b/packages/GalleryUI/Sources/GalleryModels/Loom/model.orbit.loom
+@@ -58,5 +58,5 @@ component ModelScene(model, orbit, box, look = "studio", dark = false, angle = 0
+             }.rotation([0, angle, 0])
+         }
+     }
+-    .frame(width: box.width, height: box.height)
++    .fillWidth().fillHeight()
+ }
+diff --git a/packages/GalleryUI/Sources/GalleryModels/Loom/model.viewer.test.loom b/packages/GalleryUI/Sources/GalleryModels/Loom/model.viewer.test.loom
+index 81b385ec..989c3aaf 100644
+--- a/packages/GalleryUI/Sources/GalleryModels/Loom/model.viewer.test.loom
++++ b/packages/GalleryUI/Sources/GalleryModels/Loom/model.viewer.test.loom
+@@ -9,6 +9,11 @@ test "the model and its card start below the title" {
+     expect(element("info").frame.y == 68 && element("info").frame.x == 16)
+ }
+ 
++test "the tools stay in a window that gets lower" {
++    set(box: ["width": 860, "height": 700])
++    expect(element("tool.reset").frame.y == 592 && element("scene").frame.height == 524)
++}
++
+ test "the tools change the scene only when the model is loaded" {
+     tap("tool.wireframe")
+     expect(!wireframe)
